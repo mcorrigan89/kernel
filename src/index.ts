@@ -13,11 +13,18 @@
 export {
   createMessageKit,
   type AgentExposure,
+  // DefinedMessage/MessageInstance/MessageKit are what consumers' DECLARATION
+  // EMIT must name for `class X extends command({...})` — they must be
+  // reachable from the package root or symlinked installs (pnpm) hit TS2883
+  // 'cannot be named / not portable'.
+  type DefinedMessage,
   type ICommand,
   type IQuery,
   type Message,
   type MessageClass,
   type MessageDef,
+  type MessageInstance,
+  type MessageKit,
   type ResultOf,
 } from './messages.js';
 export { Catalog, type CatalogEntry } from './catalog.js';

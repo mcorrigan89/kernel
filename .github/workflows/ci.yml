@@ -62,3 +62,26 @@ jobs:
             if (!r.isOk() || tools.length !== 1 || mcp.length !== 1) { console.error('SMOKE FAILED'); process.exit(1); }
             console.log('consumer smoke OK: dispatch + agent tools + mcp tools');
           "
+
+      # Declaration-emit portability: a consumer with declaration:true must be
+      # able to NAME every inferred type through public entry points (the
+      # TS2883 class of bug — e.g. exporting `class X extends command({...})`).
+      # pnpm's symlinked layout is the strict case, so that's what we test.
+      - name: Declaration-emit consumer (pnpm)
+        run: |
+          mkdir -p /tmp/dts-consumer && cd /tmp/dts-consumer
+          printf '{"name":"c","private":true,"type":"module"}' > package.json
+          pnpm add "$GITHUB_WORKSPACE"/mcorrigan89-kernel-*.tgz zod neverthrow typescript --silent
+          printf '{"compilerOptions":{"module":"NodeNext","moduleResolution":"NodeNext","strict":true,"declaration":true,"emitDeclarationOnly":true,"outDir":"out","skipLibCheck":true},"files":["consumer.ts"]}' > tsconfig.json
+          cat > consumer.ts <<'TS'
+          import '@mcorrigan89/kernel/actors';
+          import { createMessageKit, defineEvent, BaseEntity } from '@mcorrigan89/kernel';
+          import { z } from 'zod';
+          export const kit = createMessageKit(z.object({ orgId: z.uuid() }));
+          export class Create extends kit.command({ name: 'x.create', module: 'm', description: 'd', input: z.object({ n: z.int() }), output: z.object({ id: z.uuid() }) }) {}
+          export class List extends kit.query({ name: 'x.list', module: 'm', description: 'd', input: z.object({}), output: z.array(z.object({ id: z.uuid() })) }) {}
+          export class Happened extends defineEvent<{ id: string }>('x.happened') {}
+          export class Thing extends BaseEntity { constructor() { super(); } }
+          TS
+          pnpm exec tsc
+          echo "declaration-emit consumer OK"
