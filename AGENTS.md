@@ -1,6 +1,6 @@
-# kernal — agent guide
+# @mcorrigan89/kernel — agent guide
 
-Instructions for AI coding agents working in a codebase that uses `kernal`
+Instructions for AI coding agents working in a codebase that uses `@mcorrigan89/kernel`
 (a CQRS + event kernel). Dense by design; the README has the prose.
 
 ## What this package is
@@ -89,8 +89,8 @@ export class InvoiceAlreadySent extends DomainError {
 ## Errors you may hit and what they mean
 
 - **`Actor` is `never` / cannot construct a CallerContext** → the app hasn't
-  declared its actor vocabulary. Either `import 'kernal/actors'` (classic
-  five) or a `declare module 'kernal' { interface ActorRegistry {...} }`
+  declared its actor vocabulary. Either `import '@mcorrigan89/kernel/actors'` (classic
+  five) or a `declare module '@mcorrigan89/kernel' { interface ActorRegistry {...} }`
   block. Look for an existing one before adding.
 - **`Err(kernel.invalid_input)`** → payload failed the message's `input`
   schema. Fix the call site's data, not the schema, unless the schema is
@@ -112,6 +112,6 @@ export class InvoiceAlreadySent extends DomainError {
 - Actor vocabulary: augment `ActorRegistry` (additive, compile-time only).
 - Middleware: implement `IBusMiddleware`; order in `use()` is outermost-first.
 
-When editing a codebase built on kernal, mirror its existing domain layout
+When editing a codebase built on this kernel, mirror its existing domain layout
 before inventing one — the catalog (`catalog.list()`) is the authoritative
 inventory of what the app can already do.

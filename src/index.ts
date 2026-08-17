@@ -1,4 +1,4 @@
-// kernal — a CQRS + event kernel, domain-blind by construction.
+// @mcorrigan89/kernel — a CQRS + event kernel, domain-blind by construction.
 //
 // The consumer's map:
 //   createMessageKit(identity)  → your command()/query() definers

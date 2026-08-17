@@ -1,4 +1,4 @@
-# kernal
+# @mcorrigan89/kernel
 
 A CQRS + event kernel, domain-blind by construction: typed messages on a bus,
 a self-describing catalog, a middleware onion (logging → entitlement →
@@ -37,7 +37,7 @@ pnpm add github:mcorrigan89/kernel#v0.1.0     # tag
 pnpm add github:mcorrigan89/kernel#abc1234    # commit
 ```
 
-From the registry (once published) it's just `pnpm add kernal zod neverthrow`,
+From the registry (once published) it's just `pnpm add @mcorrigan89/kernel zod neverthrow`,
 with no build on the consumer's machine — the tarball ships prebuilt.
 
 ## Working with AI coding agents
@@ -50,9 +50,16 @@ your project's own instructions file:
 
 ```md
 <!-- in your AGENTS.md / CLAUDE.md -->
-This app is built on the `kernal` CQRS kernel.
-Read node_modules/kernal/AGENTS.md before adding or changing operations.
+This app is built on the `@mcorrigan89/kernel` CQRS kernel.
+Read node_modules/@mcorrigan89/kernel/AGENTS.md before adding or changing operations.
 ```
+
+## A complete example
+
+[`examples/invoices`](./examples/invoices/src/main.ts) is the whole
+architecture in one runnable file — custom actor vocabulary, entity + events,
+the onion, transactional event log, a reactive subscriber, and the agent tool
+inventory. `pnpm --filter example-invoices start` prints the causal chain.
 
 ## The five-minute wiring
 
@@ -62,12 +69,12 @@ import {
   Catalog, CommandBus, QueryBus, InMemoryEventBus,
   LoggingMiddleware, EntitlementMiddleware, TransactionMiddleware,
   createMessageKit, createTxStorage, prismaTransactions, type EventLogWriter,
-} from 'kernal';
+} from '@mcorrigan89/kernel';
 
 // 0. Your actor vocabulary — the classic five in one import, or declare your
 //    own (see "The actor vocabulary is yours" below). Without this, Actor is
 //    `never` and no caller context can be constructed — by design.
-import 'kernal/actors';
+import '@mcorrigan89/kernel/actors';
 
 // 1. Your identity shape — whatever scopes YOUR app. Declared once; the bus
 //    merges ctx.identity into every payload, so wire schemas never mention
@@ -112,7 +119,7 @@ queryBus.use(new LoggingMiddleware(logger), new EntitlementMiddleware(catalog));
 ## An operation, end to end
 
 ```ts
-import { defineEvent, DomainError } from 'kernal';
+import { defineEvent, DomainError } from '@mcorrigan89/kernel';
 
 export class InvoiceSentEvent extends defineEvent<{
   invoiceId: string; totalCents: number;
@@ -168,7 +175,7 @@ The transaction boundary is the `TransactionRunner` interface — pick the
 adapter matching your stack (all structurally typed; no driver imports):
 
 ```ts
-import { prismaTransactions, drizzleTransactions, callbackTransactions, pgTransactions } from 'kernal';
+import { prismaTransactions, drizzleTransactions, callbackTransactions, pgTransactions } from '@mcorrigan89/kernel';
 
 // Prisma (or anything $transaction-shaped)
 const runner = prismaTransactions(prisma);
@@ -196,7 +203,7 @@ explicit config — it pairs naturally with `pgTransactions`, so the INSERT
 rides the same BEGIN/COMMIT as your state writes:
 
 ```ts
-import { pgEventLogWriter } from 'kernal';
+import { pgEventLogWriter } from '@mcorrigan89/kernel';
 
 const logWriter = pgEventLogWriter();                    // event_log, snake_case columns
 const logWriter = pgEventLogWriter({ table: 'audit_events', columns: { eventType: 'kind' } });
@@ -261,7 +268,7 @@ your system:
 
 ```ts
 // a users-and-system app declares precisely that — nothing phantom:
-declare module 'kernal' {
+declare module '@mcorrigan89/kernel' {
   interface ActorRegistry {
     user: { userId: string };
     system: { name: string };
@@ -273,7 +280,7 @@ declare module 'kernal' {
 one import:
 
 ```ts
-import 'kernal/actors';
+import '@mcorrigan89/kernel/actors';
 ```
 
 Declarations compose additively, so layers can bring their own vocabulary —
@@ -292,11 +299,41 @@ surface — ~60 lines. Entities, repositories, and read models stay
 hand-written app code on purpose: invariants are the part you want to read,
 and a mapping DSL is how kernels become frameworks.
 
+## The agent surfaces
+
+```ts
+import { agentTools } from '@mcorrigan89/kernel/agent';
+import { mcpTools, handleMcpToolCall } from '@mcorrigan89/kernel/mcp';
+
+// grants-filtered tool descriptors: name, glossaried description, schemas,
+// and a no-throw run() returning envelopes a model can always parse.
+// SDK-agnostic — maps onto Anthropic's tool runner (or any SDK) in 2 lines:
+const tools = agentTools({ catalog, commandBus, queryBus }, ctx).map((t) =>
+  betaZodTool({ name: t.name, description: t.description,
+                inputSchema: t.inputSchema as z.ZodObject, run: t.run }));
+
+// the same catalog as an MCP server (outputSchema + structuredContent
+// included) — wire the two functions into the official SDK in ~12 lines;
+// see the doc comment in the mcp module.
+```
+
+Importing `/agent` augments the ActorRegistry with the `agent` actor — the
+vocabulary arrives exactly when the code that needs it does. Failures reach
+the model as `{code, kind, user_message, guidance, retryable}`; unexpected
+crashes are sanitized (full detail to your logger, never into model context).
+
+## Testing helpers
+
+```ts
+import { makeCtx, grantsFor, captureEventBus } from '@mcorrigan89/kernel/testing';
+
+const ctx = makeCtx({ actor: { type: 'user', userId: 'u1' },
+                      identity: { orgId }, grants: grantsFor(catalog) });
+const events = captureEventBus();   // records publishes; deliver() fans out
+```
+
 ## Roadmap
 
-- `kernal/agent` — catalog → LLM tool list (grants-filtered), a no-throw
-  executor that maps DomainErrors to guidance envelopes, and result-field
-  glossaries generated from `output` schema descriptions.
-- `kernal/mcp` — the same catalog as an MCP server, with `outputSchema`.
 - A durable event-bus adapter (outbox polling + redelivery) behind the same
-  `IEventBus` interface.
+  `IEventBus` interface — deliberately deferred until a real consumer has
+  reliability requirements to design against.

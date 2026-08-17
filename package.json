@@ -1,5 +1,5 @@
 {
-  "name": "kernal",
+  "name": "@mcorrigan89/kernel",
   "version": "0.1.0",
   "description": "A CQRS + event kernel: typed messages on a bus, a self-describing catalog, a middleware onion (logging \u2192 entitlement \u2192 transaction), and an atomic event log with after-commit delivery. Domain-blind by construction.",
   "type": "module",
@@ -13,12 +13,25 @@
     "./actors": {
       "types": "./dist/actors.d.ts",
       "default": "./dist/actors.js"
+    },
+    "./agent": {
+      "types": "./dist/agent/index.d.ts",
+      "default": "./dist/agent/index.js"
+    },
+    "./mcp": {
+      "types": "./dist/mcp/index.d.ts",
+      "default": "./dist/mcp/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "default": "./dist/testing/index.js"
     }
   },
   "files": [
     "dist",
     "README.md",
-    "AGENTS.md"
+    "AGENTS.md",
+    "LICENSE"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -44,5 +57,6 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/mcorrigan89/kernel.git"
-  }
+  },
+  "packageManager": "pnpm@11.9.0"
 }

@@ -25,14 +25,14 @@
  *  which actors your app has. Declare exactly the vocabulary that is true
  *  of your system:
  *
- *    declare module 'kernal' {
+ *    declare module '@mcorrigan89/kernel' {
  *      interface ActorRegistry {
  *        user: { userId: string };
  *        system: { name: string };
  *      }
  *    }
  *
- *  …or `import 'kernal/actors'` for the classic five-actor preset
+ *  …or `import '@mcorrigan89/kernel/actors'` for the classic five-actor preset
  *  (user/agent/rule/system/seed). Layers compose: a rules engine can
  *  augment 'rule' into existence, an agent integration 'agent' — each
  *  guaranteed present exactly when the code that needs it is in the build.

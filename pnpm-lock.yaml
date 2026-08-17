@@ -24,6 +24,22 @@ importers:
         specifier: ^4.4.3
         version: 4.4.3
 
+  examples/invoices:
+    dependencies:
+      '@mcorrigan89/kernel':
+        specifier: workspace:*
+        version: link:../..
+      neverthrow:
+        specifier: ^8.2.0
+        version: 8.2.0
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
+    devDependencies:
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+
 packages:
 
   '@esbuild/aix-ppc64@0.28.2':

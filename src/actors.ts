@@ -1,6 +1,6 @@
 // The classic five-actor preset — opt in with a single side-effect import:
 //
-//   import 'kernal/actors';
+//   import '@mcorrigan89/kernel/actors';
 //
 // This file augments the core's (empty) ActorRegistry. Apps with a smaller
 // or different vocabulary skip this import and declare their own members —

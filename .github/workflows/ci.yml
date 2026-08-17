@@ -1,0 +1,60 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        # version comes from packageManager in package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck (package + example)
+        run: pnpm -r check-types
+
+      - name: Test
+        run: pnpm test
+
+      - name: Run the example app
+        run: pnpm --filter example-invoices start
+
+      # The step most packages skip and most publish bugs hide in: pack the
+      # real tarball, install it into a scratch consumer OUTSIDE the
+      # workspace, and use it — proves prepare/exports/files as consumers
+      # actually experience them.
+      - name: Pack + consumer smoke
+        run: |
+          pnpm pack
+          mkdir -p /tmp/consumer && cd /tmp/consumer
+          npm init -y > /dev/null
+          npm install "$GITHUB_WORKSPACE"/mcorrigan89-kernel-*.tgz zod neverthrow --silent
+          node --input-type=module -e "
+            import '@mcorrigan89/kernel/actors';
+            import { Catalog, CommandBus, createMessageKit } from '@mcorrigan89/kernel';
+            import { agentTools } from '@mcorrigan89/kernel/agent';
+            import { mcpTools } from '@mcorrigan89/kernel/mcp';
+            import { z } from 'zod';
+            const { command } = createMessageKit(z.object({ orgId: z.uuid() }));
+            class Ping extends command({ name: 'ping.send', module: 'core', description: 'x', input: z.object({}), output: z.object({ ok: z.boolean() }), agent: { expose: true } }) {}
+            const catalog = new Catalog();
+            const bus = new CommandBus(catalog);
+            bus.register(Ping, () => ({ handle: async () => ({ isOk: () => true, isErr: () => false, value: { ok: true } }) }));
+            const ctx = { requestId: 'r', transport: 'http', actor: { type: 'system', name: 't' }, grants: { modules: new Set(['core']), permissions: new Set() }, identity: { orgId: '00000000-0000-4000-8000-000000000001' }, hop: 0 };
+            const r = await bus.send(new Ping({}), ctx);
+            const tools = agentTools({ catalog, commandBus: bus, queryBus: bus }, ctx);
+            const mcp = mcpTools({ catalog, commandBus: bus, queryBus: bus }, ctx);
+            if (!r.isOk() || tools.length !== 1 || mcp.length !== 1) { console.error('SMOKE FAILED'); process.exit(1); }
+            console.log('consumer smoke OK: dispatch + agent tools + mcp tools');
+          "
