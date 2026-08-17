@@ -54,7 +54,7 @@
     "zod": "^4.4.3"
   },
   "engines": {
-    "node": ">=20.19"
+    "node": ">=22.18"
   },
   "repository": {
     "type": "git",

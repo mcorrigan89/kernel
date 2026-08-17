@@ -7,6 +7,10 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # the engines floor and the current LTS — the range we claim, proven
+        node-version: [22.18, 24]
     steps:
       - uses: actions/checkout@v4
 
@@ -15,7 +19,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: ${{ matrix.node-version }}
           cache: pnpm
 
       - name: Install

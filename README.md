@@ -11,7 +11,7 @@ command and it is simultaneously: validated, entitlement-guarded,
 transactionally wrapped, audit-logged with actor/hop/causation, and
 self-describing enough to become an agent tool.
 
-Dependencies: `zod` and `neverthrow` (peers), Node ≥ 20.19. Nothing else —
+Dependencies: `zod` and `neverthrow` (peers), Node ≥ 22.18. Nothing else —
 no ORM, no framework, no HTTP library. The kernel's only database opinion is
 one interface (`TransactionRunner`: a callback that commits on resolve and
 rolls back on throw), with structural adapters shipped for Prisma,
