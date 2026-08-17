@@ -40,6 +40,20 @@ pnpm add github:mcorrigan89/kernel#abc1234    # commit
 From the registry (once published) it's just `pnpm add kernal zod neverthrow`,
 with no build on the consumer's machine — the tarball ships prebuilt.
 
+## Working with AI coding agents
+
+The package ships an [`AGENTS.md`](./AGENTS.md) — a dense, agent-oriented
+guide to the rules and idioms (never throw for business failures, identity
+never in payloads, `reactionContext` for reactive dispatches, …). Nothing
+auto-loads instructions from `node_modules`, so point your agent at it from
+your project's own instructions file:
+
+```md
+<!-- in your AGENTS.md / CLAUDE.md -->
+This app is built on the `kernal` CQRS kernel.
+Read node_modules/kernal/AGENTS.md before adding or changing operations.
+```
+
 ## The five-minute wiring
 
 ```ts
