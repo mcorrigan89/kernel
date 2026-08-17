@@ -19,6 +19,27 @@ callback-style ORMs (Drizzle/Kysely/knex), and raw SQL over a pg pool. You
 bring one ~20-line adapter (the event-log writer — or use the shipped
 raw-SQL one) and your own transports.
 
+## Install
+
+Not yet on the npm registry — install straight from GitHub (the `prepare`
+script compiles on install, so consumers don't need a checked-in build):
+
+```sh
+pnpm add github:mcorrigan89/kernel zod neverthrow
+npm  install github:mcorrigan89/kernel zod neverthrow
+```
+
+`zod` and `neverthrow` are peer dependencies — install them alongside. Pin to
+a commit or tag for reproducible builds:
+
+```sh
+pnpm add github:mcorrigan89/kernel#v0.1.0     # tag
+pnpm add github:mcorrigan89/kernel#abc1234    # commit
+```
+
+From the registry (once published) it's just `pnpm add kernal zod neverthrow`,
+with no build on the consumer's machine — the tarball ships prebuilt.
+
 ## The five-minute wiring
 
 ```ts

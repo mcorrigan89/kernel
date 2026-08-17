@@ -23,20 +23,25 @@
     "build": "tsc -p tsconfig.build.json",
     "check-types": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "prepare": "tsc -p tsconfig.build.json"
   },
   "peerDependencies": {
     "neverthrow": ">=6",
     "zod": ">=4"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
+    "@types/node": "^26.2.0",
     "neverthrow": "^8.2.0",
-    "typescript": "^5.7.0",
-    "vitest": "^3.2.4",
-    "zod": "^4.0.0"
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.10",
+    "zod": "^4.4.3"
   },
   "engines": {
     "node": ">=20.19"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mcorrigan89/kernel.git"
   }
 }
