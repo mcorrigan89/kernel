@@ -24,7 +24,9 @@ export { Catalog, type CatalogEntry } from './catalog.js';
 export { CommandBus, QueryBus, type IMessageHandler } from './bus.js';
 export {
   isResult,
+  reactionContext,
   type Actor,
+  type ActorRegistry,
   type CallerContext,
   type Grants,
   type IBusMiddleware,
@@ -37,6 +39,11 @@ export {
   type TransactionOptions,
   type TransactionRunner,
 } from './middleware/transaction.js';
+export {
+  pgEventLogWriter,
+  type PgEventLogColumns,
+  type PgEventLogWriterOptions,
+} from './adapters/event-log.js';
 export {
   callbackTransactions,
   drizzleTransactions,

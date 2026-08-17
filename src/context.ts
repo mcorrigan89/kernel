@@ -18,12 +18,32 @@
 // but is recorded as {type:'rule', ruleId}: what a caller MAY do and what it
 // IS are deliberately separate axes.
 
-export type Actor =
-  | { type: 'user'; userId: string }
-  | { type: 'agent'; userId: string } // a conversational agent acting for a user
-  | { type: 'rule'; ruleId: string } // an automation
-  | { type: 'system'; name: string } // reactive subscribers
-  | { type: 'seed' };
+/** The actor vocabulary — EMPTY in the core, declared by the app.
+ *
+ *  The kernel never branches on actor types (it carries and records them;
+ *  their semantics are your conventions), so it has no business dictating
+ *  which actors your app has. Declare exactly the vocabulary that is true
+ *  of your system:
+ *
+ *    declare module 'kernal' {
+ *      interface ActorRegistry {
+ *        user: { userId: string };
+ *        system: { name: string };
+ *      }
+ *    }
+ *
+ *  …or `import 'kernal/actors'` for the classic five-actor preset
+ *  (user/agent/rule/system/seed). Layers compose: a rules engine can
+ *  augment 'rule' into existence, an agent integration 'agent' — each
+ *  guaranteed present exactly when the code that needs it is in the build.
+ *  Until something declares at least one actor type, Actor is `never` and
+ *  no context can be constructed — the compiler forcing the vocabulary to
+ *  be stated is the point. */
+export interface ActorRegistry {}
+
+export type Actor = {
+  [K in keyof ActorRegistry]: { type: K } & ActorRegistry[K];
+}[keyof ActorRegistry];
 
 export interface Grants {
   /** feature areas the caller's org/plan has enabled — checked against a message's `module` */
@@ -48,6 +68,34 @@ export interface CallerContext<TIdentity = Record<string, unknown>> {
    *  reactive callers; undefined for direct actions. hop says how deep the
    *  chain is; this says exactly WHY. */
   causationEventId?: string | undefined;
+}
+
+/** Build the CallerContext for a REACTIVE dispatch — a subscriber or engine
+ *  acting because an event was delivered. This is where the causal chain is
+ *  continued: hop increments (cap it in your engine to terminate reaction
+ *  chains structurally) and causationEventId becomes the delivered event's
+ *  own log row id, so the new dispatch's events record exactly WHY they
+ *  happened. Reactive actors are 'system' or 'rule' — never a person's
+ *  identity; grants are whatever authority your app gives reactions
+ *  (typically org-level). */
+export function reactionContext<TIdentity>(args: {
+  /** the meta handed to your subscriber's handle(event, meta) */
+  meta: { hop: number; eventLogId?: string | undefined };
+  actor: Actor;
+  grants: Grants;
+  identity: TIdentity;
+  transport?: string;
+  requestId?: string;
+}): CallerContext<TIdentity> {
+  return {
+    requestId: args.requestId ?? crypto.randomUUID(),
+    transport: args.transport ?? 'system',
+    actor: args.actor,
+    grants: args.grants,
+    identity: args.identity,
+    hop: args.meta.hop + 1,
+    causationEventId: args.meta.eventLogId,
+  };
 }
 
 export type Next<TResult> = () => Promise<TResult>;

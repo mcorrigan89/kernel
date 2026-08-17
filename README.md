@@ -133,23 +133,49 @@ const runner = pgTransactions(pool);
 const txStorage = createTxStorage<PoolClient>();
 ```
 
-The `EventLogWriter` is equally client-agnostic — it receives whatever client
+The event side has the same seam: `EventLogWriter` receives whatever client
 the current path holds (the tx client inside a command, your root client
-outside one), so the raw-SQL version is just:
+outside one). For raw SQL there's a shipped adapter where the schema is
+explicit config — it pairs naturally with `pgTransactions`, so the INSERT
+rides the same BEGIN/COMMIT as your state writes:
 
 ```ts
-const logWriter: EventLogWriter = {
-  async write(entries, client) {
-    for (const e of entries) {
-      e.eventLogId = crypto.randomUUID();
-      await (client as PoolClient).query(
-        'INSERT INTO event_log (id, event_type, payload, actor, hop, causation_event_id) VALUES ($1,$2,$3,$4,$5,$6)',
-        [e.eventLogId, e.event.eventType, e.event.data, e.meta.actor, e.meta.hop, e.meta.causationEventId ?? null],
-      );
-    }
-  },
-};
+import { pgEventLogWriter } from 'kernal';
+
+const logWriter = pgEventLogWriter();                    // event_log, snake_case columns
+const logWriter = pgEventLogWriter({ table: 'audit_events', columns: { eventType: 'kind' } });
+// suggested DDL lives in the adapter's doc comment (jsonb payload/actor,
+// indexes on event_type and causation_event_id)
 ```
+
+ORM writers stay ~15 lines of app code on purpose — a shipped `prisma` or
+`drizzle` writer would have to assume your model names and columns, which is
+schema-by-stealth. The wiring example above IS the Prisma recipe.
+
+## Causation: answering "why did this happen?"
+
+Every event-log row carries `actor`, `hop`, and `causationEventId` — and the
+delivery meta hands each subscriber the event's own row id. Continuing the
+chain from a reactive subscriber is one call:
+
+```ts
+eventBus.subscribe(InvoiceSentEvent, {
+  handle: async (event, meta) => {
+    await commandBus.send(
+      new FollowUpCommand({ invoiceId: event.data.invoiceId }),
+      reactionContext({
+        meta,                                        // → hop+1, causation = this event's row
+        actor: { type: 'system', name: 'follow-upper' },
+        grants: orgGrants, identity: { organizationId, byUserId: systemUserId },
+      }),
+    );
+  },
+});
+```
+
+The resulting rows read as a causal tree: the original event at hop 0 with no
+causation, every consequence pointing at the row that triggered it. Cap `hop`
+in your reactive engines and chains terminate structurally.
 
 ## What the kernel guarantees
 
@@ -169,6 +195,38 @@ const logWriter: EventLogWriter = {
   policies built in).
 - **Wiring is correct or the process doesn't boot** — duplicate registrations
   and duplicate catalog names throw at startup.
+
+## The actor vocabulary is yours
+
+The core ships an EMPTY `ActorRegistry` — the kernel never branches on actor
+types (it carries and records them; their semantics are your conventions), so
+it doesn't dictate which actors your app has. Declare exactly what's true of
+your system:
+
+```ts
+// a users-and-system app declares precisely that — nothing phantom:
+declare module 'kernal' {
+  interface ActorRegistry {
+    user: { userId: string };
+    system: { name: string };
+  }
+}
+```
+
+…or opt into the classic five (`user`/`agent`/`rule`/`system`/`seed`) with
+one import:
+
+```ts
+import 'kernal/actors';
+```
+
+Declarations compose additively, so layers can bring their own vocabulary —
+a rules engine augments `rule` into existence, an agent integration `agent` —
+each present exactly when the code that needs it is in the build. Until
+something declares at least one member, `Actor` is `never` and no context can
+be constructed: the compiler forcing the vocabulary to be stated is the
+point. Exhaustive `switch`es over `actor.type` then cover your real actors,
+not a superset.
 
 ## Domain modeling: deliberately small
 

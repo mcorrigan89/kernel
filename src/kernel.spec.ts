@@ -2,6 +2,7 @@
 // consuming app would do it — message kit, both buses, the full onion, the
 // event bus with a fake transactional store. Every architectural guarantee
 // gets one assertion here.
+import './actors.js'; // the five-actor preset, as a consumer opts in
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { err, ok, type Result } from 'neverthrow';
 import { z } from 'zod';
@@ -18,6 +19,7 @@ import {
   TransactionMiddleware,
   defineEvent,
   prismaTransactions,
+  reactionContext,
   type CallerContext,
   type EventMeta,
   type PendingEvent,
@@ -182,7 +184,7 @@ function setup() {
     },
   });
 
-  return { db, commandBus, queryBus, catalog, seen, delivered, logs };
+  return { db, commandBus, queryBus, catalog, eventBus, seen, delivered, logs };
 }
 
 // ── the guarantees ──────────────────────────────────────────────────────────
@@ -276,6 +278,51 @@ describe('the kernel, end to end', () => {
     await expect(t.commandBus.send(new UnregisteredCommand({ invoiceId: INVOICE }), makeCtx())).rejects.toThrow(
       /No handler registered/,
     );
+  });
+
+  it('a reactive dispatch continues the causal chain: hop+1, causation = the triggering row', async () => {
+    const t = setup();
+    // a subscriber that reacts to invoices.sent by dispatching a follow-up
+    // command THROUGH the bus, exactly as an automation engine would
+    class FollowUpCommand extends command({
+      name: 'invoices.follow_up',
+      module: 'billing',
+      description: 'React to a sent invoice.',
+      input: z.object({ invoiceId: z.uuid() }),
+      output: z.object({ done: z.boolean() }),
+    }) {}
+    class FollowedUpEvent extends defineEvent<{ invoiceId: string }>('invoices.followed_up') {}
+    t.commandBus.register(FollowUpCommand, () => ({
+      async handle(msg: InstanceType<typeof FollowUpCommand>) {
+        await t.eventBus.publish([new FollowedUpEvent({ invoiceId: msg.payload.invoiceId })]);
+        return ok({ done: true });
+      },
+    }));
+    t.eventBus.subscribe(InvoiceSentEvent, {
+      handle: async (event, meta) => {
+        await t.commandBus.send(
+          new FollowUpCommand({ invoiceId: event.data['invoiceId'] as string }),
+          reactionContext({
+            meta,
+            actor: { type: 'system', name: 'follow-upper' },
+            grants: { modules: new Set(['billing']), permissions: new Set() },
+            identity: { organizationId: ORG, byUserId: USER },
+          }),
+        );
+      },
+    });
+
+    await t.commandBus.send(new SendInvoiceCommand({ invoiceId: INVOICE }), makeCtx());
+
+    // two log rows: the original (hop 0, no causation) and the reaction
+    // (hop 1, causation → the row that triggered it). This pair of columns
+    // is what lets "why did this happen?" reconstruct as a causal tree.
+    expect(t.db.eventLog).toEqual([
+      { id: 'evt-1', type: 'invoices.sent', actor: 'user', hop: 0 },
+      { id: 'evt-2', type: 'invoices.followed_up', actor: 'system', hop: 1, causation: 'evt-1' },
+    ]);
+    // and the reaction ran in its OWN transaction, after the first committed
+    expect(t.db.txCount).toBe(2);
   });
 
   it('the catalog carries the full self-description, sorted', () => {
