@@ -147,6 +147,120 @@ describe('DurableEventBus — publish + fast path', () => {
   });
 });
 
+describe('DurableEventBus — the transactional publish path', () => {
+  it('log rows AND outbox rows ride the ambient tx; delivery waits for deliver()', async () => {
+    const store = fakeStore();
+    let seq = 0;
+    const writeClients: unknown[] = [];
+    const enqueueClients: unknown[] = [];
+    const txStore = { tx: 'TX' as unknown, pending: [] as PendingEvent[], meta: META };
+    const bus = new DurableEventBus({
+      logWriter: {
+        async write(entries, client) {
+          writeClients.push(client);
+          for (const entry of entries) {
+            entry.eventLogId = `evt-${++seq}`;
+            store.recordEvent(entry.eventLogId, entry);
+          }
+        },
+      },
+      outbox: {
+        ...store,
+        async enqueue(entries: OutboxEntry[], client: unknown) {
+          enqueueClients.push(client);
+          return store.enqueue(entries, client);
+        },
+      },
+      rootClient: 'ROOT',
+      txBuffer: { getStore: () => txStore },
+      onError: () => {},
+      graceMs: 30_000,
+    });
+    const ran: string[] = [];
+    bus.subscribe(Sent, { handle: () => void ran.push('a') }, { name: 'a' });
+
+    await bus.publish([new Sent({ invoiceId: 'i1' })]);
+
+    // atomicity: both writes used the SAME tx client the middleware owns
+    expect(writeClients).toEqual(['TX']);
+    expect(enqueueClients).toEqual(['TX']);
+    expect(txStore.pending).toHaveLength(1);
+    expect(ran).toHaveLength(0); // nothing delivered pre-commit
+    expect(store.rows[0]!.notBefore.getTime()).toBeGreaterThan(Date.now()); // the grace window
+
+    // ...and after "commit", the middleware's deliver() runs the fast path
+    await bus.deliver(txStore.pending);
+    expect(ran).toEqual(['a']);
+    expect(store.rows[0]!.status).toBe('delivered');
+  });
+
+  it('a log writer that fails to assign ids is a loud error — the outbox cannot track without them', async () => {
+    const store = fakeStore();
+    const bus = new DurableEventBus({
+      logWriter: { write: async () => {} }, // BUG: never assigns eventLogId
+      outbox: store,
+      rootClient: null,
+      txBuffer: { getStore: () => undefined },
+      onError: () => {},
+    });
+    bus.subscribe(Sent, { handle: () => {} }, { name: 'a' });
+    await expect(bus.publish([new Sent({ invoiceId: 'i1' })], META)).rejects.toThrow(
+      /did not assign eventLogId/,
+    );
+  });
+});
+
+describe('OutboxDispatcher — start/stop lifecycle', () => {
+  it('start polls on the interval; stop halts the loop', async () => {
+    const store = fakeStore();
+    let ticks = 0;
+    const dispatcher = new OutboxDispatcher(
+      {
+        store: {
+          ...store,
+          async claimDue(limit, now, leaseMs) {
+            ticks += 1;
+            return store.claimDue(limit, now, leaseMs);
+          },
+        },
+        redeliver: async () => {},
+      },
+      { pollIntervalMs: 5 },
+    );
+    dispatcher.start();
+    dispatcher.start(); // idempotent — no second loop
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    dispatcher.stop();
+    const at = ticks;
+    expect(at).toBeGreaterThanOrEqual(2);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(ticks).toBe(at); // stopped means stopped
+  });
+
+  it('a store outage does not kill the loop', async () => {
+    let calls = 0;
+    const dispatcher = new OutboxDispatcher(
+      {
+        store: {
+          enqueue: async () => {},
+          markDelivered: async () => {},
+          markFailed: async () => {},
+          async claimDue() {
+            calls += 1;
+            throw new Error('db down');
+          },
+        },
+        redeliver: async () => {},
+      },
+      { pollIntervalMs: 5 },
+    );
+    dispatcher.start();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    dispatcher.stop();
+    expect(calls).toBeGreaterThanOrEqual(2); // kept polling through failures
+  });
+});
+
 describe('OutboxDispatcher — the crash window closes', () => {
   it('rows the fast path never delivered are claimed and redelivered with meta intact', async () => {
     const store = fakeStore();

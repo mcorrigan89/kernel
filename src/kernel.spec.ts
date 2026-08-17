@@ -325,6 +325,40 @@ describe('the kernel, end to end', () => {
     expect(t.db.txCount).toBe(2);
   });
 
+  it('a handler THROW (not Err) propagates as a crash — and nothing was committed', async () => {
+    const t = setup();
+    class CrashCommand extends command({
+      name: 'invoices.crash',
+      module: 'billing',
+      description: 'x',
+      input: z.object({}),
+      output: invoiceDTO,
+      permission: 'invoices:write',
+    }) {}
+    t.commandBus.register(CrashCommand, () => ({
+      async handle(): Promise<Result<{ id: string; sent: boolean }, DomainError>> {
+        throw new Error('programmer error');
+      },
+    }));
+    await expect(t.commandBus.send(new CrashCommand({}), makeCtx())).rejects.toThrow('programmer error');
+    expect(t.db.eventLog).toHaveLength(0); // the tx rolled back with the throw
+    expect(t.delivered).toHaveLength(0);
+  });
+
+  it('two buses sharing a catalog cannot register the same message name', () => {
+    const t = setup();
+    class Clash extends query({
+      name: 'invoices.get', // already registered on the query bus
+      module: 'billing',
+      description: 'x',
+      input: sendInput,
+      output: invoiceDTO,
+    }) {}
+    expect(() => t.commandBus.register(Clash as never, () => ({ handle: async () => ok(1) }))).toThrow(
+      /duplicate message name/,
+    );
+  });
+
   it('the catalog carries the full self-description, sorted', () => {
     const t = setup();
     const names = t.catalog.list().map((e) => e.name);
