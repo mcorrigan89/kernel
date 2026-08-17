@@ -4,12 +4,12 @@ A CQRS + event kernel, domain-blind by construction: typed messages on a bus,
 a self-describing catalog, a middleware onion (logging → entitlement →
 transaction), and an atomic event log with after-commit delivery.
 
-Extracted from a working prototype where the same registry powers a web API,
-an in-app AI agent, an MCP server, and an automation engine — the design bet
-is that **every operation is a typed message, so every surface derives itself
-from one definition**. Add a command and it is simultaneously: validated,
-entitlement-guarded, transactionally wrapped, audit-logged with
-actor/hop/causation, and self-describing enough to become an agent tool.
+The design bet: **every operation is a typed message, so every surface
+derives itself from one definition** — a web API, an in-app AI agent, an MCP
+server, and an automation engine can all run off the same registry. Add a
+command and it is simultaneously: validated, entitlement-guarded,
+transactionally wrapped, audit-logged with actor/hop/causation, and
+self-describing enough to become an agent tool.
 
 Dependencies: `zod` and `neverthrow` (peers), Node ≥ 20.19. Nothing else —
 no ORM, no framework, no HTTP library. The kernel's only database opinion is
