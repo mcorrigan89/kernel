@@ -61,6 +61,43 @@ architecture in one runnable file — custom actor vocabulary, entity + events,
 the onion, transactional event log, a reactive subscriber, and the agent tool
 inventory. `pnpm --filter example-invoices start` prints the causal chain.
 
+## Scaffolding: `kernel init` / `kernel add domain`
+
+The package ships a `kernel` bin that scaffolds these conventions into an
+existing repo. Templates are real compiling TypeScript shipped inside the
+package — output is version-locked to the installed kernel and generation is
+identifier renaming, never string interpolation:
+
+```sh
+npx kernel init --orm pg --server hono   # the app shell, once
+npx kernel add domain invoices           # a domain slice, repeatedly
+```
+
+`init` writes the once-per-app layer — `init.ts` (composition root),
+`deps.ts`, `messages.ts` (the one kit), `context.ts`, `identity.ts`, `db.ts`
+(picked by `--orm memory|prisma|drizzle|pg`), `logging.ts`, and optionally
+`server.ts` (`--server hono`). `--actors preset|custom` picks the five-actor
+import or a `/registry` augmentation to edit. `--demo` adds a runnable
+sample domain + scenario (in-memory db only).
+
+`add domain <name>` writes the repeated layer, renamed from the sample —
+folders for what grows, single files for what doesn't:
+
+```
+src/domains/invoices/
+  module.ts        # the domain's ONE export — its table of contents
+  entities/        # one aggregate per file
+  operations/      # one file per operation: message + handler together
+  reactions/       # subscribers, with their durable-bus names
+  events.ts  errors.ts  dto.ts  repository.ts
+```
+
+…and wires the module into `init.ts` via its `// kernel:` marker comments
+(if you've removed them, it prints the two lines instead). Existing files
+are never overwritten (skipped and reported; `--force` to override), and
+`package.json`/`tsconfig.json` are never edited — `init` prints a checklist
+of anything missing.
+
 ## The five-minute wiring
 
 ```ts
@@ -288,8 +325,11 @@ it doesn't dictate which actors your app has. Declare exactly what's true of
 your system:
 
 ```ts
-// a users-and-system app declares precisely that — nothing phantom:
-declare module '@mcorrigan89/kernel' {
+// a users-and-system app declares precisely that — nothing phantom.
+// Augment via the /registry subpath (the declaration site) — augmenting
+// the package ROOT is a silent no-op that surfaces later as baffling
+// actor-type mismatches:
+declare module '@mcorrigan89/kernel/registry' {
   interface ActorRegistry {
     user: { userId: string };
     system: { name: string };

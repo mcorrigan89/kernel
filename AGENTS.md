@@ -11,6 +11,19 @@ to one handler. Events raised by entities are written to an event log
 atomically with state and delivered to subscribers strictly after commit.
 A `Catalog` holds every operation's metadata (name, schemas, permission).
 
+## Entry points
+
+| Import | Gives you |
+| --- | --- |
+| `@mcorrigan89/kernel` | everything below: buses, catalog, middleware, entities, errors, modules, adapters |
+| `@mcorrigan89/kernel/actors` | the five-actor preset (`user`/`agent`/`rule`/`system`/`seed`) — a side-effect import |
+| `@mcorrigan89/kernel/agent` | `agentTools`, `executeEntry` — the grants-filtered tool inventory for LLM loops |
+| `@mcorrigan89/kernel/mcp` | `mcpTools`, `handleMcpToolCall` — the same inventory, MCP-shaped |
+| `@mcorrigan89/kernel/testing` | `makeCtx`, `grantsFor`, `captureEventBus` — spec helpers |
+
+There is no subpath for the module that declares `ActorRegistry`; see the
+actor rule below before trying to augment it.
+
 ## Rules — do not violate these
 
 1. **Never throw for business failures.** Handlers return neverthrow
@@ -44,6 +57,13 @@ A `Catalog` holds every operation's metadata (name, schemas, permission).
    builder that resolves identity/grants and delegates to the kernel's
    `callerContext(...)` (hop 0, fresh requestId); reactive code uses
    `reactionContext(...)` (hop+1, causation). Never hand-write the literal.
+9. **Declare the actor vocabulary via the preset import or the /registry
+   subpath — never a root augmentation.** Either
+   `import '@mcorrigan89/kernel/actors'` once, anywhere in the build graph,
+   or `declare module '@mcorrigan89/kernel/registry' { interface
+   ActorRegistry {...} }` for a custom vocabulary. `declare module
+   '@mcorrigan89/kernel' { ... }` **does not work** — see the actor entry
+   under "Errors you may hit".
 
 ## Idioms — copy these shapes
 
@@ -59,6 +79,20 @@ export class SendInvoiceCommand extends command({
   output: invoiceDTO,               // success shape; derives the Result type
   agent: { expose: true },          // opt-in visibility to agent surfaces
 }) {}
+```
+
+Wire a domain — handlers, queries, and subscribers in one exported value:
+
+```ts
+export const invoicesModule = defineModule<AppDeps>('invoices', (m) => {
+  m.command(SendInvoiceCommand, (deps) => new SendInvoiceHandler(deps));
+  m.query(GetInvoiceQuery, (deps) => new GetInvoiceHandler(deps));
+  m.on(InvoiceSentEvent, 'receipt-issuer', (deps) => receiptIssuer(deps));
+  m.onAll('audit-sink', (deps) => auditSink(deps));   // wildcard: every event
+});
+
+// composition root, once, before anything dispatches:
+composeModules({ commandBus, queryBus, eventBus }, deps, [invoicesModule]);
 ```
 
 Handler (result type is inferred from `output` — don't re-declare it):
@@ -101,12 +135,84 @@ export class InvoiceAlreadySent extends DomainError {
 }
 ```
 
+Specs — use the shipped helpers instead of hand-rolling context and buses:
+
+```ts
+import { captureEventBus, grantsFor, makeCtx } from '@mcorrigan89/kernel/testing';
+
+const events = captureEventBus();            // records instead of persisting
+const ctx = makeCtx({
+  actor: { type: 'user', userId: 'u1' },
+  identity: { tenantId: 't1', byUserId: 'u1' },
+  grants: grantsFor(catalog),                // every module/permission in the catalog
+});
+// …dispatch, then assert on events.published / events.delivered
+```
+
+## Choosing `kind` — it sets the agent's retry policy
+
+Pick by what the caller should DO next, not by where the failure came from:
+
+| kind | Meaning | Guidance encoded |
+| --- | --- | --- |
+| `validation` | input malformed | fix the named field, retry once |
+| `not_found` | referent doesn't exist | verify the id with a query first |
+| `conflict` | valid input, state disagrees | do NOT retry same input; ask the user |
+| `permission` | role doesn't allow it | do not retry |
+| `entitlement` | org/plan doesn't include it | do not retry |
+| `transient` | timing/infrastructure | retry once, then stop |
+| `internal` | our bug | nothing the caller can do |
+
+Getting this wrong makes models flail (retrying a `conflict`) or give up too
+early (treating a `transient` as fatal). `DEFAULT_GUIDANCE[kind]` is the text.
+
+## Repo layout — where things go
+
+Apps scaffolded by `npx kernel init` / `npx kernel add domain <name>` (and
+apps following the same convention by hand) use folders for what grows,
+single files for what doesn't:
+
+```
+src/
+  init.ts          # composition root — buses, onion, composeModules([...])
+  deps.ts          # AppDeps: what handler factories may depend on
+  messages.ts      # the ONE message kit (identity schema lives here)
+  context.ts       # makeCallerContext — per-request, wraps callerContext()
+  identity.ts      # actor vocabulary + grants
+  db.ts            # tx runner + txStorage + event-log writer
+  domains/<name>/
+    module.ts      # the domain's ONE export — every operation, one line each
+    entities/      # one aggregate per file
+    operations/    # ONE FILE PER OPERATION: message + handler together
+    reactions/     # subscribers (reactionContext, stable durable-bus names)
+    events.ts  errors.ts  dto.ts  repository.ts
+```
+
+To add an operation: create `domains/<name>/operations/<verb-noun>.ts`
+exporting the message class and its handler factory (copy an existing file's
+shape), then add one `m.command(...)`/`m.query(...)` line in the domain's
+`module.ts`. The catalog name maps to the path — `invoices.send` lives in
+`domains/invoices/operations/send-invoice.ts`. `init.ts` carries
+`// kernel:` marker comments; `kernel add domain` inserts below them — do
+not remove them.
+
 ## Errors you may hit and what they mean
 
 - **`Actor` is `never` / cannot construct a CallerContext** → the app hasn't
-  declared its actor vocabulary. Either `import '@mcorrigan89/kernel/actors'` (classic
-  five) or a `declare module '@mcorrigan89/kernel' { interface ActorRegistry {...} }`
-  block. Look for an existing one before adding.
+  declared its actor vocabulary. Add `import '@mcorrigan89/kernel/actors';`
+  once. Look for an existing one before adding.
+- **`Type '"user"' is not assignable to type '"agent"'`** (or any actor type
+  rejected in favor of a smaller set) → someone wrote `declare module
+  '@mcorrigan89/kernel' { interface ActorRegistry {...} }`. That is a SILENT
+  NO-OP: `ActorRegistry` is declared in the package's internal context module
+  and only re-exported from the root, so augmenting the root creates a new,
+  unrelated interface and your actor types never merge. Target the
+  declaration site instead: `declare module '@mcorrigan89/kernel/registry'
+  { interface ActorRegistry {...} }`. It compiles, so the
+  only symptom is the confusing mismatch above — the surviving types are
+  whatever the preset or `/agent` (which augments correctly, internally)
+  contributed. Delete the block and import the preset. A custom vocabulary is
+  not currently augmentable from outside the package.
 - **`Err(kernel.invalid_input)`** → payload failed the message's `input`
   schema. Fix the call site's data, not the schema, unless the schema is
   genuinely wrong.
@@ -115,14 +221,18 @@ export class InvoiceAlreadySent extends DomainError {
   entitlement working; do not weaken metadata to make a call pass.
 - **`bus: handler already registered` / `catalog: duplicate message name`**
   (thrown at startup) → a message was registered twice; remove one.
+- **`module '<name>': ...`** → a wiring failure inside `defineModule`; the
+  prefix names the module, the rest is the underlying bus/catalog error.
+- **`composeModules: duplicate module name '<name>'`** → two modules claim one
+  name. That's a wiring bug, not a merge — rename one.
 - **`event-bus: publish outside a transaction requires explicit meta`** →
   publishing from outside a command (script/seed): pass `meta` explicitly.
 
 ## Durable-bus + idempotency rules (when the app uses DurableEventBus)
 
 - Subscribers REQUIRE a stable `{ name }` — never rename one casually
-  (pending deliveries for the old name will dead-letter). Convention: match
-  the actor name the subscriber dispatches with.
+  (pending deliveries for the old name will dead-letter). `m.on(Event, name,
+  ...)` supplies it; the in-memory bus ignores it, so modules stay portable.
 - Delivery is at-least-once: subscriber logic must tolerate redelivery. For
   command-dispatching subscribers this is automatic when the
   IdempotencyMiddleware is wired (causation-derived keys).
@@ -130,6 +240,9 @@ export class InvoiceAlreadySent extends DomainError {
   (`isDuplicateOperation(error)`) — it means the work already happened.
 - Never bypass the outbox by calling handlers directly; redelivery and
   dead-lettering only see what went through publish/deliver.
+- Storage is pluggable: `OutboxStore` (shipped: `pgOutboxStore`) and
+  `IdempotencyStore` (shipped: `pgIdempotencyStore`). `OutboxDispatcher`
+  drains the outbox.
 
 ## Extension points (interfaces, not forks)
 
@@ -137,8 +250,19 @@ export class InvoiceAlreadySent extends DomainError {
   `drizzleTransactions`, `callbackTransactions`, `pgTransactions`.
 - Event persistence: `EventLogWriter` (shipped: `pgEventLogWriter`; ORM
   writers are ~15 lines of app code).
-- Actor vocabulary: augment `ActorRegistry` (additive, compile-time only).
+- Actor vocabulary: `import '@mcorrigan89/kernel/actors'` (additive,
+  compile-time only). Not augmentable from app code — see rule 9.
 - Middleware: implement `IBusMiddleware`; order in `use()` is outermost-first.
+
+## Smaller helpers worth knowing before you write your own
+
+- `TrackedChild` + `syncChildren(children, { create, update })` — child
+  collections on an aggregate. The child carries `isNew`/`isChanged`; your
+  repository keeps the column mapping, `syncChildren` owns only the loop.
+- `encodeCursor(createdAt, id)` / `decodeCursor(cursor)` — opaque keyset
+  pagination cursors. Don't hand-roll offset paging.
+- `visibleEntries(catalog, ctx)` — the grants-filtered catalog slice both the
+  agent and MCP surfaces are built from.
 
 When editing a codebase built on this kernel, mirror its existing domain layout
 before inventing one — the catalog (`catalog.list()`) is the authoritative

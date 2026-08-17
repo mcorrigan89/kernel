@@ -10,6 +10,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./registry": {
+      "types": "./dist/context.d.ts",
+      "default": "./dist/context.js"
+    },
     "./actors": {
       "types": "./dist/actors.d.ts",
       "default": "./dist/actors.js"
@@ -29,6 +33,7 @@
   },
   "files": [
     "dist",
+    "templates",
     "README.md",
     "AGENTS.md",
     "LICENSE"
@@ -39,15 +44,18 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "prepare": "tsc -p tsconfig.build.json",
-    "test:cov": "vitest run --coverage"
+    "test:cov": "vitest run --coverage",
+    "check-templates": "tsc -p templates/tsconfig.json"
   },
   "peerDependencies": {
     "neverthrow": ">=6",
     "zod": ">=4"
   },
   "devDependencies": {
+    "@hono/node-server": "^2.1.1",
     "@types/node": "^26.2.0",
     "@vitest/coverage-v8": "^4.1.10",
+    "hono": "^4.13.2",
     "neverthrow": "^8.2.0",
     "typescript": "^7.0.2",
     "vitest": "^4.1.10",
@@ -60,5 +68,8 @@
     "type": "git",
     "url": "git+https://github.com/mcorrigan89/kernel.git"
   },
-  "packageManager": "pnpm@11.9.0"
+  "packageManager": "pnpm@11.9.0",
+  "bin": {
+    "kernel": "./dist/cli/index.js"
+  }
 }

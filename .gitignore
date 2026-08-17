@@ -2,3 +2,5 @@ node_modules/
 dist/
 *.tgz
 coverage/
+.tmp-scaffold/
+templates/out-unused/

@@ -34,6 +34,20 @@ jobs:
       - name: Run the example app
         run: pnpm --filter example-invoices start
 
+      # Templates are real compiling TS, version-locked to the kernel; the
+      # scaffolder's output must compile AND run against the built dist.
+      - name: Typecheck templates
+        run: pnpm build && pnpm check-templates
+
+      - name: Scaffold smoke (init + add domain + compile + run)
+        run: |
+          node dist/cli/index.js init --demo --server hono --dir .tmp-scaffold/src
+          node dist/cli/index.js add domain gadgets --dir .tmp-scaffold/src
+          printf '{"compilerOptions":{"module":"nodenext","target":"esnext","strict":true,"noUncheckedIndexedAccess":true,"exactOptionalPropertyTypes":true,"verbatimModuleSyntax":true,"types":["node"],"skipLibCheck":true,"rootDir":"src","outDir":"build"},"include":["src"]}' > .tmp-scaffold/tsconfig.json
+          pnpm exec tsc -p .tmp-scaffold/tsconfig.json
+          node .tmp-scaffold/build/index.js | grep -q 'hop=1' || (echo 'SCAFFOLD SMOKE FAILED: no causal chain' && exit 1)
+          echo "scaffold smoke OK"
+
       # The step most packages skip and most publish bugs hide in: pack the
       # real tarball, install it into a scratch consumer OUTSIDE the
       # workspace, and use it — proves prepare/exports/files as consumers
@@ -44,6 +58,7 @@ jobs:
           mkdir -p /tmp/consumer && cd /tmp/consumer
           npm init -y > /dev/null
           npm install "$GITHUB_WORKSPACE"/mcorrigan89-kernel-*.tgz zod neverthrow --silent
+          npx kernel --help > /dev/null   # the bin ships and runs
           node --input-type=module -e "
             import '@mcorrigan89/kernel/actors';
             import { Catalog, CommandBus, createMessageKit } from '@mcorrigan89/kernel';
@@ -74,9 +89,12 @@ jobs:
           pnpm add "$GITHUB_WORKSPACE"/mcorrigan89-kernel-*.tgz zod neverthrow typescript --silent
           printf '{"compilerOptions":{"module":"NodeNext","moduleResolution":"NodeNext","strict":true,"declaration":true,"emitDeclarationOnly":true,"outDir":"out","skipLibCheck":true},"files":["consumer.ts"]}' > tsconfig.json
           cat > consumer.ts <<'TS'
-          import '@mcorrigan89/kernel/actors';
-          import { createMessageKit, defineEvent, BaseEntity } from '@mcorrigan89/kernel';
+          import { createMessageKit, defineEvent, BaseEntity, callerContext } from '@mcorrigan89/kernel';
           import { z } from 'zod';
+          declare module '@mcorrigan89/kernel/registry' {
+            interface ActorRegistry { user: { userId: string } }
+          }
+          export const ctx = callerContext({ transport: 'http', actor: { type: 'user', userId: 'u' }, grants: { modules: new Set<string>(), permissions: new Set<string>() }, identity: { orgId: '00000000-0000-4000-8000-000000000001' } });
           export const kit = createMessageKit(z.object({ orgId: z.uuid() }));
           export class Create extends kit.command({ name: 'x.create', module: 'm', description: 'd', input: z.object({ n: z.int() }), output: z.object({ id: z.uuid() }) }) {}
           export class List extends kit.query({ name: 'x.list', module: 'm', description: 'd', input: z.object({}), output: z.array(z.object({ id: z.uuid() })) }) {}

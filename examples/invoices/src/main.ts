@@ -31,8 +31,10 @@ import {
 import { agentTools } from '@mcorrigan89/kernel/agent';
 
 // ── 0. The actor vocabulary — THIS app has users and the system, nothing else.
-// (Alternative: `import '@mcorrigan89/kernel/actors'` for the classic five.)
-declare module '@mcorrigan89/kernel' {
+// Augment via the /registry subpath (the declaration site); augmenting the
+// package root is a silent no-op. (Alternative:
+// `import '@mcorrigan89/kernel/actors'` for the classic five.)
+declare module '@mcorrigan89/kernel/registry' {
   interface ActorRegistry {
     user: { userId: string };
     system: { name: string };

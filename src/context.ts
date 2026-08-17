@@ -22,23 +22,34 @@
  *
  *  The kernel never branches on actor types (it carries and records them;
  *  their semantics are your conventions), so it has no business dictating
- *  which actors your app has. Declare exactly the vocabulary that is true
- *  of your system:
+ *  which actors your app has. Bring the vocabulary in with:
  *
- *    declare module '@mcorrigan89/kernel' {
+ *    import '@mcorrigan89/kernel/actors';
+ *
+ *  for the classic five (user/agent/rule/system/seed). Layers compose: a
+ *  rules engine can augment 'rule' into existence, an agent integration
+ *  'agent' — each guaranteed present exactly when the code that needs it is
+ *  in the build. Until something declares at least one actor type, Actor is
+ *  `never` and no context can be constructed — the compiler forcing the
+ *  vocabulary to be stated is the point.
+ *
+ *  NOTE for consumers: `declare module '@mcorrigan89/kernel' { interface
+ *  ActorRegistry {...} }` does NOT work. This interface is declared HERE and
+ *  only re-exported from index.ts, so augmenting the package root creates a
+ *  new, unrelated interface — it compiles, contributes nothing, and shows up
+ *  later as a baffling `Type '"user"' is not assignable to type '"agent"'`.
+ *  Augmentation only merges reliably against the declaration site, which the
+ *  `./registry` subpath exposes for exactly this purpose:
+ *
+ *    declare module '@mcorrigan89/kernel/registry' {
  *      interface ActorRegistry {
  *        user: { userId: string };
  *        system: { name: string };
  *      }
  *    }
  *
- *  …or `import '@mcorrigan89/kernel/actors'` for the classic five-actor preset
- *  (user/agent/rule/system/seed). Layers compose: a rules engine can
- *  augment 'rule' into existence, an agent integration 'agent' — each
- *  guaranteed present exactly when the code that needs it is in the build.
- *  Until something declares at least one actor type, Actor is `never` and
- *  no context can be constructed — the compiler forcing the vocabulary to
- *  be stated is the point. */
+ *  (Internal augmentations — actors.ts, agent/index.ts — target
+ *  './context.js', the same file, so all declarations merge.) */
 export interface ActorRegistry {}
 
 export type Actor = {
