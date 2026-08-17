@@ -16,7 +16,8 @@ no ORM, no framework, no HTTP library. The kernel's only database opinion is
 one interface (`TransactionRunner`: a callback that commits on resolve and
 rolls back on throw), with structural adapters shipped for Prisma,
 callback-style ORMs (Drizzle/Kysely/knex), and raw SQL over a pg pool. You
-bring one ~20-line adapter (the event-log writer) and your own transports.
+bring one ~20-line adapter (the event-log writer — or use the shipped
+raw-SQL one) and your own transports.
 
 ## The five-minute wiring
 
@@ -27,6 +28,11 @@ import {
   LoggingMiddleware, EntitlementMiddleware, TransactionMiddleware,
   createMessageKit, createTxStorage, prismaTransactions, type EventLogWriter,
 } from 'kernal';
+
+// 0. Your actor vocabulary — the classic five in one import, or declare your
+//    own (see "The actor vocabulary is yours" below). Without this, Actor is
+//    `never` and no caller context can be constructed — by design.
+import 'kernal/actors';
 
 // 1. Your identity shape — whatever scopes YOUR app. Declared once; the bus
 //    merges ctx.identity into every payload, so wire schemas never mention
@@ -105,6 +111,21 @@ Inside the handler nothing kernel-specific appears: your repository calls
 transaction; `eventBus.publish(entity.publishEvents())` writes event-log rows
 atomically with your state and delivers to subscribers strictly after commit.
 Return an `Err` and everything — state, log rows, deliveries — unwinds.
+
+The `callerContext` is built by YOUR transport — identity resolution is app
+code, and it's the one place identity enters the system (never from
+payloads). A typical HTTP transport:
+
+```ts
+const callerContext: CallerContext<{ organizationId: string; byUserId: string }> = {
+  requestId: crypto.randomUUID(),
+  transport: 'http',
+  actor: { type: 'user', userId: session.userId },
+  grants: await resolveGrants(session),     // org modules + role permissions
+  identity: { organizationId: session.orgId, byUserId: session.userId },
+  hop: 0,                                   // direct action — reactions increment
+};
+```
 
 ## Bring your own database
 
