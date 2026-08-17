@@ -1,0 +1,70 @@
+// kernal — a CQRS + event kernel, domain-blind by construction.
+//
+// The consumer's map:
+//   createMessageKit(identity)  → your command()/query() definers
+//   Catalog + CommandBus/QueryBus + use(logging, entitlement, transaction)
+//   createTxStorage<YourTx>()   → the ambient-transaction store
+//   InMemoryEventBus + YOUR EventLogWriter (~20 lines, the one adapter)
+//   BaseEntity / TrackedChild / syncChildren / defineEvent
+//   DomainError + ErrorKind     → failures as values, three audiences
+//
+// See README for the end-to-end wiring example.
+
+export {
+  createMessageKit,
+  type AgentExposure,
+  type ICommand,
+  type IQuery,
+  type Message,
+  type MessageClass,
+  type MessageDef,
+  type ResultOf,
+} from './messages.js';
+export { Catalog, type CatalogEntry } from './catalog.js';
+export { CommandBus, QueryBus, type IMessageHandler } from './bus.js';
+export {
+  isResult,
+  type Actor,
+  type CallerContext,
+  type Grants,
+  type IBusMiddleware,
+  type Next,
+} from './context.js';
+export { LoggingMiddleware, type LoggerLike } from './middleware/logging.js';
+export { EntitlementMiddleware } from './middleware/entitlement.js';
+export {
+  TransactionMiddleware,
+  type TransactionOptions,
+  type TransactionRunner,
+} from './middleware/transaction.js';
+export {
+  callbackTransactions,
+  drizzleTransactions,
+  pgTransactions,
+  prismaTransactions,
+  type DrizzleLikeDatabase,
+  type DrizzleTxConfigLike,
+  type PgClientLike,
+  type PgPoolLike,
+  type PrismaLikeClient,
+} from './adapters/transactions.js';
+export { createTxStorage, type TxStorage, type TxStore } from './middleware/tx-storage.js';
+export { defineEvent, type DomainEventLike, type EventClass } from './events/event.js';
+export {
+  InMemoryEventBus,
+  type EventLogWriter,
+  type EventMeta,
+  type IEventBus,
+  type IEventHandler,
+  type PendingEvent,
+} from './events/event-bus.js';
+export { BaseEntity, TrackedChild, syncChildren } from './domain/entity.js';
+export {
+  DEFAULT_GUIDANCE,
+  DomainError,
+  InvalidInputError,
+  ModuleNotEnabledError,
+  PermissionDeniedError,
+  type ErrorKind,
+} from './domain/error.js';
+export { decodeCursor, encodeCursor } from './cursor.js';

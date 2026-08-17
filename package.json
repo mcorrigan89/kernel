@@ -1,0 +1,38 @@
+{
+  "name": "kernal",
+  "version": "0.1.0",
+  "description": "A CQRS + event kernel: typed messages on a bus, a self-describing catalog, a middleware onion (logging \u2192 entitlement \u2192 transaction), and an atomic event log with after-commit delivery. Domain-blind by construction.",
+  "type": "module",
+  "license": "MIT",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "check-types": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "peerDependencies": {
+    "neverthrow": ">=6",
+    "zod": ">=4"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "neverthrow": "^8.2.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.2.4",
+    "zod": "^4.0.0"
+  },
+  "engines": {
+    "node": ">=20.19"
+  }
+}
