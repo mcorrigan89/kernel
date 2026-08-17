@@ -332,8 +332,50 @@ const ctx = makeCtx({ actor: { type: 'user', userId: 'u1' },
 const events = captureEventBus();   // records publishes; deliver() fans out
 ```
 
+## Reliability: the durable bus + exactly-once processing
+
+The in-memory bus trades durability for zero infrastructure: a crash between
+commit and delivery loses reactions, and failures don't retry. When that
+matters, swap in the durable pair — same `IEventBus`, publishers unchanged:
+
+```ts
+import { DurableEventBus, OutboxDispatcher, pgOutboxStore, pgIdempotencyStore,
+         IdempotencyMiddleware } from '@mcorrigan89/kernel';
+
+const outbox = pgOutboxStore({ client: pool });
+const eventBus = new DurableEventBus({ logWriter, outbox, rootClient: pool,
+                                       txBuffer: txStorage, onError });
+
+// subscribers gain a STABLE NAME — the delivery-tracking key. Each
+// (event, subscriber) pair retries independently; one failure never blocks
+// a sibling.
+eventBus.subscribe(InvoiceSentEvent, receiptIssuer, { name: 'receipt-issuer' });
+
+// the poller: claims missed/failed deliveries (SKIP LOCKED — run as many
+// instances as you like), exponential backoff, dead-letter callback.
+const dispatcher = new OutboxDispatcher(
+  { store: outbox, redeliver: (c) => eventBus.redeliver(c),
+    onDeadLetter: (c, e) => alertOps(c, e) },
+  { maxAttempts: 8 },
+);
+dispatcher.start();
+
+// exactly-once processing for reactions: the idempotency middleware claims
+// `${causationEventId}:${commandName}` INSIDE each command's transaction —
+// a redelivered event's reaction dedupes with zero consumer code.
+commandBus.use(logging, entitlement, transaction,
+               new IdempotencyMiddleware(pgIdempotencyStore(), txStorage));
+```
+
+Delivery is hybrid: the fast path runs subscribers immediately after commit
+(in-memory latency), and the poller sweeps only what it missed. The honest
+contract: **delivery is at-least-once; transactional work is exactly-once**
+(state + commands, via the idempotency key); external side effects (email,
+payments) need provider-level idempotency keys — forward the derived key.
+Explicit keys work too: set `ctx.idempotencyKey` from a client-supplied
+`Idempotency-Key` header and user-facing commands dedupe the same way.
+
 ## Roadmap
 
-- A durable event-bus adapter (outbox polling + redelivery) behind the same
-  `IEventBus` interface — deliberately deferred until a real consumer has
-  reliability requirements to design against.
+The roadmap is empty — the durable bus was its last item. Future additions
+earn their place by a real consumer needing them.

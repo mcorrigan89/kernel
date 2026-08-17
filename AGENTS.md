@@ -103,6 +103,19 @@ export class InvoiceAlreadySent extends DomainError {
 - **`event-bus: publish outside a transaction requires explicit meta`** →
   publishing from outside a command (script/seed): pass `meta` explicitly.
 
+## Durable-bus + idempotency rules (when the app uses DurableEventBus)
+
+- Subscribers REQUIRE a stable `{ name }` — never rename one casually
+  (pending deliveries for the old name will dead-letter). Convention: match
+  the actor name the subscriber dispatches with.
+- Delivery is at-least-once: subscriber logic must tolerate redelivery. For
+  command-dispatching subscribers this is automatic when the
+  IdempotencyMiddleware is wired (causation-derived keys).
+- Treat `Err(kernel.duplicate_operation)` as SUCCESS in reactive code
+  (`isDuplicateOperation(error)`) — it means the work already happened.
+- Never bypass the outbox by calling handlers directly; redelivery and
+  dead-lettering only see what went through publish/deliver.
+
 ## Extension points (interfaces, not forks)
 
 - Database: `TransactionRunner` — shipped adapters `prismaTransactions`,

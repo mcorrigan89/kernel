@@ -55,6 +55,13 @@ export {
   type PgPoolLike,
   type PrismaLikeClient,
 } from './adapters/transactions.js';
+export {
+  DuplicateOperationError,
+  IdempotencyMiddleware,
+  isDuplicateOperation,
+  type IdempotencyStore,
+} from './middleware/idempotency.js';
+export { pgIdempotencyStore, type PgIdempotencyStoreOptions } from './adapters/idempotency.js';
 export { createTxStorage, type TxStorage, type TxStore } from './middleware/tx-storage.js';
 export { defineEvent, type DomainEventLike, type EventClass } from './events/event.js';
 export {
@@ -65,6 +72,18 @@ export {
   type IEventHandler,
   type PendingEvent,
 } from './events/event-bus.js';
+export {
+  DurableEventBus,
+  OutboxDispatcher,
+  type ClaimedDelivery,
+  type DurableEventBusDeps,
+  type OutboxDispatcherDeps,
+  type OutboxDispatcherOptions,
+  type OutboxEntry,
+  type OutboxStore,
+  type SubscribeOptions,
+} from './events/durable-bus.js';
+export { pgOutboxStore, type PgOutboxStoreOptions } from './adapters/outbox.js';
 export { BaseEntity, TrackedChild, syncChildren } from './domain/entity.js';
 export {
   DEFAULT_GUIDANCE,

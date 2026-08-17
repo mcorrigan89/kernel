@@ -68,6 +68,10 @@ export interface CallerContext<TIdentity = Record<string, unknown>> {
    *  reactive callers; undefined for direct actions. hop says how deep the
    *  chain is; this says exactly WHY. */
   causationEventId?: string | undefined;
+  /** explicit exactly-once key for the IdempotencyMiddleware (e.g. a
+   *  client-supplied Idempotency-Key header). Reactions don't need to set
+   *  this — the middleware derives a key from causationEventId. */
+  idempotencyKey?: string | undefined;
 }
 
 /** Build the CallerContext for a REACTIVE dispatch — a subscriber or engine
