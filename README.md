@@ -141,10 +141,16 @@ export class SendInvoiceCommand extends command({
   agent: { expose: true },
 }) {}
 
-commandBus.register(SendInvoiceCommand, () => new SendInvoiceHandler({ invoices, eventBus }));
+// the domain exports ONE wiring value; the composition root composes them
+export const billingModule = defineModule<AppDeps>('billing', (m) => {
+  m.command(SendInvoiceCommand, (deps) => new SendInvoiceHandler(deps));
+  m.on(InvoiceSentEvent, 'receipt-issuer', (deps) => receiptIssuer(deps));
+});
+// …in the composition root, once, before anything dispatches:
+composeModules({ commandBus, queryBus, eventBus }, deps, [billingModule, customersModule]);
 
 // any transport:
-const result = await commandBus.send(new SendInvoiceCommand({ invoiceId }), callerContext);
+const result = await commandBus.send(new SendInvoiceCommand({ invoiceId }), makeCallerContext(session));
 // → Result<z.output<typeof invoiceDTO>, DomainError>, fully inferred
 ```
 
@@ -154,19 +160,34 @@ transaction; `eventBus.publish(entity.publishEvents())` writes event-log rows
 atomically with your state and delivers to subscribers strictly after commit.
 Return an `Err` and everything — state, log rows, deliveries — unwinds.
 
-The `callerContext` is built by YOUR transport — identity resolution is app
-code, and it's the one place identity enters the system (never from
-payloads). A typical HTTP transport:
+Two wiring rules worth stating before they bite:
+
+- **Registration is an explicit call from one composition root.** Each
+  domain exports a `defineModule(...)` value; `composeModules(...)` wires them
+  all before anything dispatches. Side-effect imports (`import './handlers.js'`)
+  work until an import reordering makes something dispatch first, and then
+  fail at runtime with "No handler registered". Handler factories stay lazy
+  (constructed on first dispatch); `m.on(Event, 'name', factory)` carries the
+  stable subscriber name the durable bus tracks deliveries by, so modules are
+  portable across both buses.
+- **Caller contexts are per-request values, not singletons.** A shared
+  `export const ctx` makes every caller the same user forever. Transports own
+  a builder:
+
+The context is built by YOUR transport — identity resolution is app code,
+and it's the one place identity enters the system (never from payloads).
+`callerContext(...)` encodes the entry-point invariants (hop 0, fresh
+requestId); your transport wraps it with the resolution:
 
 ```ts
-const callerContext: CallerContext<{ organizationId: string; byUserId: string }> = {
-  requestId: crypto.randomUUID(),
-  transport: 'http',
-  actor: { type: 'user', userId: session.userId },
-  grants: await resolveGrants(session),     // org modules + role permissions
-  identity: { organizationId: session.orgId, byUserId: session.userId },
-  hop: 0,                                   // direct action — reactions increment
-};
+export function makeCallerContext(session: Session) {
+  return callerContext({
+    transport: 'http',
+    actor: { type: 'user', userId: session.userId },
+    grants: resolveGrants(session),          // org modules + role permissions
+    identity: { organizationId: session.orgId, byUserId: session.userId },
+  });                                        // → hop 0; reactions use reactionContext
+}
 ```
 
 ## Bring your own database
@@ -222,18 +243,18 @@ delivery meta hands each subscriber the event's own row id. Continuing the
 chain from a reactive subscriber is one call:
 
 ```ts
-eventBus.subscribe(InvoiceSentEvent, {
+m.on(InvoiceSentEvent, 'follow-upper', (deps) => ({
   handle: async (event, meta) => {
-    await commandBus.send(
+    await deps.commandBus.send(
       new FollowUpCommand({ invoiceId: event.data.invoiceId }),
       reactionContext({
         meta,                                        // → hop+1, causation = this event's row
         actor: { type: 'system', name: 'follow-upper' },
-        grants: orgGrants, identity: { organizationId, byUserId: systemUserId },
+        grants: deps.orgGrants, identity: deps.systemIdentity,
       }),
     );
   },
-});
+}));
 ```
 
 The resulting rows read as a causal tree: the original event at hop 0 with no
@@ -348,7 +369,8 @@ const eventBus = new DurableEventBus({ logWriter, outbox, rootClient: pool,
 
 // subscribers gain a STABLE NAME — the delivery-tracking key. Each
 // (event, subscriber) pair retries independently; one failure never blocks
-// a sibling.
+// a sibling. (`m.on(Event, 'receipt-issuer', factory)` in a module passes
+// the name through — modules run unchanged on either bus.)
 eventBus.subscribe(InvoiceSentEvent, receiptIssuer, { name: 'receipt-issuer' });
 
 // the poller: claims missed/failed deliveries (SKIP LOCKED — run as many

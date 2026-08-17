@@ -74,6 +74,43 @@ export interface CallerContext<TIdentity = Record<string, unknown>> {
   idempotencyKey?: string | undefined;
 }
 
+/** Build the CallerContext for an ENTRY-POINT dispatch — a transport acting
+ *  on a direct request. Encodes the invariants callerContext/reactionContext
+ *  split between them: an entry point is always hop 0 with no causation
+ *  (nonzero hops are reactionContext's job), and requestId defaults to a
+ *  fresh UUID. What this deliberately does NOT do is resolve identity —
+ *  turning a session into actor/grants/identity is app code, the one place
+ *  identity enters the system. Wrap this in your transport's own builder:
+ *
+ *    export function makeCallerContext(session: Session) {
+ *      return callerContext({
+ *        transport: 'http',
+ *        actor: { type: 'user', userId: session.userId },
+ *        grants: resolveGrants(session),
+ *        identity: { organizationId: session.orgId, byUserId: session.userId },
+ *      });
+ *    } */
+export function callerContext<TIdentity>(args: {
+  /** which edge is building this context, e.g. 'http' | 'agent' | 'cli' */
+  transport: string;
+  actor: Actor;
+  grants: Grants;
+  identity: TIdentity;
+  requestId?: string;
+  /** pass through a client-supplied Idempotency-Key header, if you take one */
+  idempotencyKey?: string;
+}): CallerContext<TIdentity> {
+  return {
+    requestId: args.requestId ?? crypto.randomUUID(),
+    transport: args.transport,
+    actor: args.actor,
+    grants: args.grants,
+    identity: args.identity,
+    hop: 0,
+    idempotencyKey: args.idempotencyKey,
+  };
+}
+
 /** Build the CallerContext for a REACTIVE dispatch — a subscriber or engine
  *  acting because an event was delivered. This is where the causal chain is
  *  continued: hop increments (cap it in your engine to terminate reaction

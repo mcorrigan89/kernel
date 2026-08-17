@@ -30,6 +30,7 @@ export {
 export { Catalog, type CatalogEntry } from './catalog.js';
 export { CommandBus, QueryBus, type IMessageHandler } from './bus.js';
 export {
+  callerContext,
   isResult,
   reactionContext,
   type Actor,
@@ -78,6 +79,7 @@ export {
   type IEventBus,
   type IEventHandler,
   type PendingEvent,
+  type SubscribeOptions,
 } from './events/event-bus.js';
 export {
   DurableEventBus,
@@ -88,9 +90,15 @@ export {
   type OutboxDispatcherOptions,
   type OutboxEntry,
   type OutboxStore,
-  type SubscribeOptions,
 } from './events/durable-bus.js';
 export { pgOutboxStore, type PgOutboxStoreOptions } from './adapters/outbox.js';
+export {
+  composeModules,
+  defineModule,
+  type KernelModule,
+  type ModuleBuses,
+  type ModuleWiring,
+} from './module.js';
 export { BaseEntity, TrackedChild, syncChildren } from './domain/entity.js';
 export {
   DEFAULT_GUIDANCE,

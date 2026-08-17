@@ -9,9 +9,12 @@ import { z } from 'zod';
 import { err, ok } from 'neverthrow';
 import {
   BaseEntity,
+  callerContext,
   Catalog,
   CommandBus,
+  composeModules,
   createMessageKit,
+  defineModule,
   createTxStorage,
   DomainError,
   defineEvent,
@@ -206,35 +209,6 @@ class GetInvoiceQuery extends query({
   agent: { expose: true },
 }) {}
 
-// ── 7. Handlers — the five beats, then registration.
-const toDTO = (invoice: Invoice) => ({
-  id: invoice.id,
-  amountCents: invoice.amountCents,
-  sent: invoice.sent,
-});
-
-commandBus.register(CreateInvoiceCommand, () => ({
-  async handle(msg: InstanceType<typeof CreateInvoiceCommand>) {
-    const invoice = Invoice.create(msg.payload.amountCents);
-    saveInvoice(invoice);
-    await eventBus.publish(invoice.publishEvents());
-    return ok(toDTO(invoice));
-  },
-}));
-
-commandBus.register(SendInvoiceCommand, () => ({
-  async handle(msg: InstanceType<typeof SendInvoiceCommand>) {
-    const row = db.invoices.get(msg.payload.invoiceId);
-    if (!row) return err(new InvoiceNotFound(`invoice ${msg.payload.invoiceId} not found`));
-    const invoice = Invoice.fromRow(row);
-    const sent = invoice.send(); // the entity enforces the rule
-    if (sent.isErr()) return err(sent.error);
-    saveInvoice(invoice);
-    await eventBus.publish(invoice.publishEvents());
-    return ok(toDTO(invoice));
-  },
-}));
-
 class IssueReceiptCommand extends command({
   name: 'invoices.issue_receipt',
   module: 'billing',
@@ -244,49 +218,91 @@ class IssueReceiptCommand extends command({
   agent: { expose: false }, // a consequence, never an agent goal
 }) {}
 
-commandBus.register(IssueReceiptCommand, () => ({
-  async handle(msg: InstanceType<typeof IssueReceiptCommand>) {
-    await eventBus.publish([new ReceiptIssuedEvent({ invoiceId: msg.payload.invoiceId })]);
-    return ok({ issued: true });
-  },
-}));
+// ── 7. The module — handlers AND the reactive subscriber, declared together.
+// In a multi-domain app each domain exports one of these from its own file;
+// the composition root imports the values and composes them in one call.
+const toDTO = (invoice: Invoice) => ({
+  id: invoice.id,
+  amountCents: invoice.amountCents,
+  sent: invoice.sent,
+});
 
-queryBus.register(GetInvoiceQuery, () => ({
-  async handle(msg: InstanceType<typeof GetInvoiceQuery>) {
-    const row = db.invoices.get(msg.payload.invoiceId);
-    return row ? ok(row) : err(new InvoiceNotFound('missing'));
-  },
-}));
+interface Deps {
+  commandBus: CommandBus; // for the reactive subscriber's dispatch
+  grants: { modules: Set<string>; permissions: Set<string> };
+}
 
-// ── 8. A reactive subscriber — the causal chain continues through it.
+const billingModule = defineModule<Deps>('billing', (m) => {
+  m.command(CreateInvoiceCommand, () => ({
+    async handle(msg) {
+      const invoice = Invoice.create(msg.payload.amountCents);
+      saveInvoice(invoice);
+      await eventBus.publish(invoice.publishEvents());
+      return ok(toDTO(invoice));
+    },
+  }));
+
+  m.command(SendInvoiceCommand, () => ({
+    async handle(msg) {
+      const row = db.invoices.get(msg.payload.invoiceId);
+      if (!row) return err(new InvoiceNotFound(`invoice ${msg.payload.invoiceId} not found`));
+      const invoice = Invoice.fromRow(row);
+      const sent = invoice.send(); // the entity enforces the rule
+      if (sent.isErr()) return err(sent.error);
+      saveInvoice(invoice);
+      await eventBus.publish(invoice.publishEvents());
+      return ok(toDTO(invoice));
+    },
+  }));
+
+  m.command(IssueReceiptCommand, () => ({
+    async handle(msg) {
+      await eventBus.publish([new ReceiptIssuedEvent({ invoiceId: msg.payload.invoiceId })]);
+      return ok({ issued: true });
+    },
+  }));
+
+  m.query(GetInvoiceQuery, () => ({
+    async handle(msg) {
+      const row = db.invoices.get(msg.payload.invoiceId);
+      return row ? ok(row) : err(new InvoiceNotFound('missing'));
+    },
+  }));
+
+  // the reactive subscriber lives WITH its domain and carries the stable
+  // name a durable bus would track deliveries by
+  m.on(InvoiceSentEvent, 'receipt-issuer', (deps) => ({
+    handle: (event, meta) =>
+      deps.commandBus
+        .send(
+          new IssueReceiptCommand({ invoiceId: event.data.invoiceId }),
+          reactionContext({
+            meta, // → hop+1, causation = the invoices.sent row
+            actor: { type: 'system', name: 'receipt-issuer' },
+            grants: deps.grants,
+            identity: { tenantId: 'acme', byUserId: 'system' },
+          }),
+        )
+        .then(() => undefined),
+  }));
+});
+
+// ── 8. Compose the modules — one call, before anything dispatches.
 const grants = {
   modules: new Set(['billing']),
   permissions: new Set(['invoices:read', 'invoices:write']),
 };
-eventBus.subscribe(InvoiceSentEvent, {
-  handle: (event, meta) =>
-    commandBus
-      .send(
-        new IssueReceiptCommand({ invoiceId: event.data.invoiceId }),
-        reactionContext({
-          meta, // → hop+1, causation = the invoices.sent row
-          actor: { type: 'system', name: 'receipt-issuer' },
-          grants,
-          identity: { tenantId: 'acme', byUserId: 'system' },
-        }),
-      )
-      .then(() => undefined),
-});
+composeModules({ commandBus, queryBus, eventBus }, { commandBus, grants }, [billingModule]);
 
 // ── 9. Run a scenario.
-const ctx: CallerContext<{ tenantId: string; byUserId: string }> = {
-  requestId: 'req-1',
+// callerContext pins hop 0 and mints the requestId — a real transport wraps
+// this in its own makeCallerContext that resolves the session first
+const ctx = callerContext({
   transport: 'http',
   actor: { type: 'user', userId: 'alice' },
   grants,
   identity: { tenantId: 'acme', byUserId: 'alice' },
-  hop: 0,
-};
+});
 
 const created = await commandBus.send(new CreateInvoiceCommand({ amountCents: 15_000 }), ctx);
 const invoice = created._unsafeUnwrap();

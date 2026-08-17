@@ -34,13 +34,10 @@ import type {
   IEventBus,
   IEventHandler,
   PendingEvent,
+  SubscribeOptions,
 } from './event-bus.js';
 
-export interface SubscribeOptions {
-  /** stable delivery-tracking key — survives deploys, so never positional.
-   *  Convention: match the actor name the subscriber dispatches with. */
-  name: string;
-}
+export type { SubscribeOptions };
 
 /** One (event, subscriber) delivery to enqueue — written in the publish tx. */
 export interface OutboxEntry {

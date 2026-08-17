@@ -30,6 +30,20 @@ A `Catalog` holds every operation's metadata (name, schemas, permission).
    Never publish inside entity code; never skip publishing after a mutation.
 6. **`register` each new message exactly once** in the app's composition/
    module wiring. Duplicates throw at startup — that's intended.
+7. **Registration is an explicit CALL, never a module side effect.** Each
+   domain exports one `defineModule<Deps>('name', (m) => { m.command(...);
+   m.query(...); m.on(Event, 'subscriber-name', ...); })` value; the
+   composition root calls `composeModules(buses, deps, [modules])` before
+   anything dispatches. Side-effect imports (`import './handlers.js'`)
+   register in module-evaluation order — reorder an import and you get "No
+   handler registered" at runtime. Never register directly on a bus from a
+   domain file.
+8. **CallerContexts are built per request, never shared.** A module-level
+   `export const ctx` means every caller acts as the same user with the same
+   grants and one requestId forever. Transports own a `makeCallerContext(...)`
+   builder that resolves identity/grants and delegates to the kernel's
+   `callerContext(...)` (hop 0, fresh requestId); reactive code uses
+   `reactionContext(...)` (hop+1, causation). Never hand-write the literal.
 
 ## Idioms — copy these shapes
 
@@ -64,15 +78,16 @@ class SendInvoiceHandler {
 }
 ```
 
-Reactive subscriber (event in → command back out, chain intact):
+Reactive subscriber (event in → command back out, chain intact — declared
+inside the domain's `defineModule` with its stable name):
 
 ```ts
-eventBus.subscribe(InvoiceSentEvent, {
+m.on(InvoiceSentEvent, 'follow-upper', (deps) => ({
   handle: (event, meta) =>
-    commandBus.send(new FollowUpCommand({ ... }),
+    deps.commandBus.send(new FollowUpCommand({ ... }),
       reactionContext({ meta, actor: { type: 'system', name: 'follow-upper' },
-                        grants, identity })),
-});
+                        grants: deps.grants, identity: deps.identity })),
+}));
 ```
 
 Errors — three audiences, always all three:

@@ -39,6 +39,12 @@ export interface IEventHandler<TEvent extends DomainEventLike = DomainEventLike>
   handle(event: TEvent, meta: EventMeta): Promise<void> | void;
 }
 
+export interface SubscribeOptions {
+  /** stable delivery-tracking key — REQUIRED by the durable bus, ignored by
+   *  the in-memory one. Survives deploys, so never positional. */
+  name?: string;
+}
+
 export interface PendingEvent {
   event: DomainEventLike;
   meta: EventMeta;
@@ -59,10 +65,11 @@ export interface IEventBus {
   subscribe<TEvent extends DomainEventLike>(
     event: EventClass<TEvent>,
     handler: IEventHandler<TEvent>,
+    options?: SubscribeOptions,
   ): void;
   /** Wildcard — for engines that listen to everything and filter themselves
    *  (e.g. an automation engine matching rule triggers). */
-  subscribeAll(handler: IEventHandler): void;
+  subscribeAll(handler: IEventHandler, options?: SubscribeOptions): void;
   /**
    * Inside a transaction (ambient TxStore present): buffers the events and
    * writes their log rows within the transaction — subscribers run only
