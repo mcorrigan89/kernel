@@ -69,16 +69,18 @@ package — output is version-locked to the installed kernel and generation is
 identifier renaming, never string interpolation:
 
 ```sh
-npx kernel init --orm pg --server hono   # the app shell, once
+npx kernel init --orm pg                 # the app shell, once
 npx kernel add domain invoices           # a domain slice, repeatedly
 ```
 
 `init` writes the once-per-app layer — `init.ts` (composition root),
 `deps.ts`, `messages.ts` (the one kit), `context.ts`, `identity.ts`, `db.ts`
-(picked by `--orm memory|prisma|drizzle|pg`), `logging.ts`, and optionally
-`server.ts` (`--server hono`). `--actors preset|custom` picks the five-actor
-import or a `/registry` augmentation to edit. `--demo` adds a runnable
-sample domain + scenario (in-memory db only).
+(picked by `--orm memory|prisma|drizzle|pg`), and `logging.ts`. `--actors
+preset|custom` picks the five-actor import or a `/registry` augmentation to
+edit. `--demo` adds a runnable sample domain + scenario (in-memory db only).
+No transport is generated — your repo already has one; wire it to the buses
+through `context.ts`'s `makeCallerContext` (see "Wiring rules" above for the
+route-handler shape).
 
 `add domain <name>` writes the repeated layer, renamed from the sample —
 folders for what grows, single files for what doesn't:

@@ -41,7 +41,7 @@ jobs:
 
       - name: Scaffold smoke (init + add domain + compile + run)
         run: |
-          node dist/cli/index.js init --demo --server hono --dir .tmp-scaffold/src
+          node dist/cli/index.js init --demo --dir .tmp-scaffold/src
           node dist/cli/index.js add domain gadgets --dir .tmp-scaffold/src
           printf '{"compilerOptions":{"module":"nodenext","target":"esnext","strict":true,"noUncheckedIndexedAccess":true,"exactOptionalPropertyTypes":true,"verbatimModuleSyntax":true,"types":["node"],"skipLibCheck":true,"rootDir":"src","outDir":"build"},"include":["src"]}' > .tmp-scaffold/tsconfig.json
           pnpm exec tsc -p .tmp-scaffold/tsconfig.json

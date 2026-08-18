@@ -60,10 +60,8 @@
     "zod": ">=4"
   },
   "devDependencies": {
-    "@hono/node-server": "^2.1.1",
     "@types/node": "^26.2.0",
     "@vitest/coverage-v8": "^4.1.10",
-    "hono": "^4.13.2",
     "neverthrow": "^8.2.0",
     "typescript": "^7.0.2",
     "vitest": "^4.1.10",

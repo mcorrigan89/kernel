@@ -42,11 +42,10 @@ describe('naming', () => {
 
 describe('kernel init', () => {
   it('writes the app shell; non-demo init has no widgets references', () => {
-    const report = initApp({ dir, orm: 'memory', actors: 'preset', server: 'none', demo: false, force: false });
+    const report = initApp({ dir, orm: 'memory', actors: 'preset', demo: false, force: false });
     for (const file of ['deps.ts', 'messages.ts', 'context.ts', 'identity.ts', 'db.ts', 'logging.ts', 'init.ts']) {
       expect(exists(file), file).toBe(true);
     }
-    expect(exists('server.ts')).toBe(false);
     expect(exists('index.ts')).toBe(false);
     expect(read('init.ts')).not.toContain('widgets');
     expect(read('init.ts')).toContain('kernel:module-imports'); // markers survive the strip
@@ -54,9 +53,8 @@ describe('kernel init', () => {
     expect(report.written.length).toBeGreaterThanOrEqual(7);
   });
 
-  it('--demo includes the sample domain and scenario; --server hono the transport', () => {
-    initApp({ dir, orm: 'memory', actors: 'preset', server: 'hono', demo: true, force: false });
-    expect(exists('server.ts')).toBe(true);
+  it('--demo includes the sample domain and scenario', () => {
+    initApp({ dir, orm: 'memory', actors: 'preset', demo: true, force: false });
     expect(exists('index.ts')).toBe(true);
     expect(exists('domains/widgets/module.ts')).toBe(true);
     expect(exists('domains/widgets/operations/create-widget.ts')).toBe(true);
@@ -65,9 +63,9 @@ describe('kernel init', () => {
 
   it('--demo with a real orm refuses; orm/actors variants land as db.ts/identity.ts', () => {
     expect(() =>
-      initApp({ dir, orm: 'pg', actors: 'preset', server: 'none', demo: true, force: false }),
+      initApp({ dir, orm: 'pg', actors: 'preset', demo: true, force: false }),
     ).toThrow(/in-memory/);
-    initApp({ dir, orm: 'pg', actors: 'custom', server: 'none', demo: false, force: false });
+    initApp({ dir, orm: 'pg', actors: 'custom', demo: false, force: false });
     expect(read('db.ts')).toContain('kernel:orm=pg');
     expect(read('identity.ts')).toContain(`declare module '@mcorrigan89/kernel/registry'`);
   });
@@ -75,7 +73,7 @@ describe('kernel init', () => {
   it('never overwrites without --force', () => {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'db.ts'), '// mine');
-    const report = initApp({ dir, orm: 'memory', actors: 'preset', server: 'none', demo: false, force: false });
+    const report = initApp({ dir, orm: 'memory', actors: 'preset', demo: false, force: false });
     expect(read('db.ts')).toBe('// mine');
     expect(report.skipped).toContainEqual(expect.stringContaining('db.ts'));
   });
@@ -83,7 +81,7 @@ describe('kernel init', () => {
 
 describe('kernel add domain', () => {
   it('renames the whole tree and wires init.ts via its markers', () => {
-    initApp({ dir, orm: 'memory', actors: 'preset', server: 'none', demo: false, force: false });
+    initApp({ dir, orm: 'memory', actors: 'preset', demo: false, force: false });
     const report = addDomain({ dir, name: 'invoices', force: false });
 
     expect(exists('domains/invoices/module.ts')).toBe(true);
@@ -104,13 +102,13 @@ describe('kernel add domain', () => {
   });
 
   it('a pg app gets the ORM repository flavor, detected from db.ts', () => {
-    initApp({ dir, orm: 'pg', actors: 'preset', server: 'none', demo: false, force: false });
+    initApp({ dir, orm: 'pg', actors: 'preset', demo: false, force: false });
     addDomain({ dir, name: 'invoices', force: false });
     expect(read('domains/invoices/repository.ts')).toContain('TODO: implement saveInvoice with your ORM');
   });
 
   it('re-adding skips files and does not duplicate the wiring', () => {
-    initApp({ dir, orm: 'memory', actors: 'preset', server: 'none', demo: false, force: false });
+    initApp({ dir, orm: 'memory', actors: 'preset', demo: false, force: false });
     addDomain({ dir, name: 'invoices', force: false });
     const before = read('init.ts');
     const report = addDomain({ dir, name: 'invoices', force: false });
@@ -120,7 +118,7 @@ describe('kernel add domain', () => {
   });
 
   it('markers gone → printed instructions, file untouched', () => {
-    initApp({ dir, orm: 'memory', actors: 'preset', server: 'none', demo: false, force: false });
+    initApp({ dir, orm: 'memory', actors: 'preset', demo: false, force: false });
     const stripped = read('init.ts').split('\n').filter((l) => !l.includes('kernel:')).join('\n');
     fs.writeFileSync(path.join(dir, 'init.ts'), stripped);
     const report = addDomain({ dir, name: 'invoices', force: false });

@@ -2,7 +2,7 @@
 // The `kernel` CLI: scaffold the kernel's conventions into an existing repo.
 //
 //   npx kernel init [--orm memory|prisma|drizzle|pg] [--actors preset|custom]
-//                   [--server hono|none] [--demo] [--dir src] [--force]
+//                   [--demo] [--dir src] [--force]
 //   npx kernel add domain <name> [--dir src] [--force]
 //
 // Templates ship inside this package and are version-locked to it; output is
@@ -10,13 +10,15 @@
 // never overwritten (skipped and reported) unless --force.
 
 import { parseArgs } from 'node:util';
-import { addDomain, initApp, type Actors, type Orm, type ScaffoldReport, type Server } from './scaffold.js';
+import { addDomain, initApp, type Actors, type Orm, type ScaffoldReport } from './scaffold.js';
 
 const HELP = `kernel — scaffold @mcorrigan89/kernel conventions into an existing repo
 
 Usage:
   kernel init [options]           the app shell (composition root, context,
-                                  identity, db adapter, logging[, server])
+                                  identity, db adapter, logging). Transports
+                                  stay yours — wire your existing server to
+                                  the buses via makeCallerContext (context.ts)
   kernel add domain <name>        a domain slice (entities/, operations/,
                                   reactions/, module.ts, ...), wired into
                                   init.ts via its kernel: markers
@@ -25,7 +27,6 @@ Options:
   --dir <path>      target source directory            (default: src)
   --orm <name>      memory | prisma | drizzle | pg     (default: memory)
   --actors <mode>   preset (classic five) | custom     (default: preset)
-  --server <name>   hono | none                        (default: none)
   --demo            include the sample widgets domain + a runnable demo
                     scenario (requires --orm memory)
   --force           overwrite existing files (default: skip and report)
@@ -55,7 +56,6 @@ try {
       dir: { type: 'string', default: 'src' },
       orm: { type: 'string', default: 'memory' },
       actors: { type: 'string', default: 'preset' },
-      server: { type: 'string', default: 'none' },
       demo: { type: 'boolean', default: false },
       force: { type: 'boolean', default: false },
       help: { type: 'boolean', default: false },
@@ -74,7 +74,6 @@ try {
       dir: values.dir,
       orm: pick<Orm>(values.orm, ['memory', 'prisma', 'drizzle', 'pg'], '--orm'),
       actors: pick<Actors>(values.actors, ['preset', 'custom'], '--actors'),
-      server: pick<Server>(values.server, ['hono', 'none'], '--server'),
       demo: values.demo,
       force: values.force,
     });

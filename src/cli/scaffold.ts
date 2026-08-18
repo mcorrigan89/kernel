@@ -16,7 +16,6 @@ import { domainNames, renameFromWidgets } from './naming.js';
 
 export type Orm = 'memory' | 'prisma' | 'drizzle' | 'pg';
 export type Actors = 'preset' | 'custom';
-export type Server = 'hono' | 'none';
 
 export interface ScaffoldReport {
   written: string[];
@@ -57,7 +56,6 @@ export interface InitOptions {
   dir: string;
   orm: Orm;
   actors: Actors;
-  server: Server;
   demo: boolean;
   force: boolean;
 }
@@ -86,7 +84,6 @@ export function initApp(options: InitOptions): ScaffoldReport {
     // without the demo domain, strip the sample wiring — the markers stay
     options.demo ? content : content.split('\n').filter((line) => !line.includes('widgets')).join('\n'),
   );
-  if (options.server === 'hono') copyTemplate('server.ts', 'server.ts', dir, force, report);
   if (options.demo) {
     copyTemplate('index.ts', 'index.ts', dir, force, report);
     copyDomainTree('widgets', options.orm, dir, force, report);
@@ -198,9 +195,6 @@ function checkProject(options: InitOptions, report: ScaffoldReport): void {
   };
   const deps = { ...pkg.dependencies, ...pkg.devDependencies };
   const missing = ['@mcorrigan89/kernel', 'zod', 'neverthrow'].filter((d) => !deps[d]);
-  if (options.server === 'hono') {
-    missing.push(...['hono', '@hono/node-server'].filter((d) => !deps[d]));
-  }
   if (missing.length > 0) report.notes.push(`install missing deps: pnpm add ${missing.join(' ')}`);
   if (pkg.type !== 'module') report.notes.push(`set "type": "module" in package.json (the scaffold is ESM)`);
   if (!fs.existsSync(path.join(projectRoot, 'tsconfig.json'))) {
