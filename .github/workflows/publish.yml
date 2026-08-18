@@ -1,0 +1,56 @@
+# Publish @mcorrigan89/kernel to the GitHub Packages npm registry.
+#
+# THE TAG IS THE VERSION. Create one (either way fires this workflow):
+#
+#   git tag v0.2.0 && git push --tags          # CLI
+#   GitHub UI → Releases → new release + tag   # browser
+#
+# The workflow stamps package.json from the tag before publishing — the
+# repo's committed version stays a 0.0.0-dev placeholder on purpose, so
+# there is exactly ONE place a version is ever stated. The tarball ships
+# PREBUILT (prepare runs at pack); GITHUB_TOKEN is all the auth needed.
+name: Publish
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        # version comes from packageManager in package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: 'https://npm.pkg.github.com'
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Version from tag (the tag is the source of truth)
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "publishing version $VERSION from tag $GITHUB_REF_NAME"
+          npm pkg set version="$VERSION"
+
+      - name: Gates (typecheck, tests, templates)
+        run: |
+          pnpm check-types
+          pnpm test
+          pnpm build
+          pnpm check-templates
+
+      - name: Publish to GitHub Packages
+        run: pnpm publish --no-git-checks
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

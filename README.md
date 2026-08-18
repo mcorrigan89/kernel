@@ -21,24 +21,61 @@ raw-SQL one) and your own transports.
 
 ## Install
 
-Not yet on the npm registry — install straight from GitHub (the `prepare`
-script compiles on install, so consumers don't need a checked-in build):
+Published to the **GitHub Packages** npm registry. One caveat to know up
+front: GitHub's npm registry requires authentication to install — even for
+public packages — so every consumer (laptop, CI, deploy containers) needs a
+token. The git-dep flow below stays supported as the zero-auth alternative.
+
+### From GitHub Packages (registry semantics, prebuilt tarball)
+
+Add to the consuming project's `.npmrc` (only the `@mcorrigan89` scope routes
+to GitHub — everything else keeps resolving from npmjs):
+
+```ini
+@mcorrigan89:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
+```
+
+with `NODE_AUTH_TOKEN` set to a **classic** PAT with the `read:packages`
+scope (fine-grained tokens historically don't cover Packages). In GitHub
+Actions under the same owner, the built-in `GITHUB_TOKEN` with
+`packages: read` permission works instead. Then:
+
+```sh
+pnpm add @mcorrigan89/kernel zod neverthrow
+```
+
+You get real semver ranges, dist-tags, immutable versions, and a PREBUILT
+tarball — no compile on install. `zod` and `neverthrow` are peer
+dependencies; install them alongside.
+
+### From GitHub directly (no auth, builds on install)
 
 ```sh
 pnpm add github:mcorrigan89/kernel zod neverthrow
-npm  install github:mcorrigan89/kernel zod neverthrow
+pnpm add github:mcorrigan89/kernel#v0.1.0     # pin a tag
+pnpm add github:mcorrigan89/kernel#abc1234    # pin a commit
 ```
 
-`zod` and `neverthrow` are peer dependencies — install them alongside. Pin to
-a commit or tag for reproducible builds:
+The `prepare` script compiles on install, so no checked-in build is needed —
+at the cost of each consumer running tsc once and pinning by tag/commit
+instead of semver range.
+
+### Releasing (maintainer)
+
+**The tag is the version** — there is no version bump to commit. Either:
 
 ```sh
-pnpm add github:mcorrigan89/kernel#v0.1.0     # tag
-pnpm add github:mcorrigan89/kernel#abc1234    # commit
+git tag v0.2.0 && git push --tags     # CLI
 ```
 
-From the registry (once published) it's just `pnpm add @mcorrigan89/kernel zod neverthrow`,
-with no build on the consumer's machine — the tarball ships prebuilt.
+…or create a release (with a new `vX.Y.Z` tag) in the GitHub Releases UI —
+both fire the Publish workflow, which stamps `package.json` from the tag,
+runs the full gate suite, and publishes with the built-in `GITHUB_TOKEN`.
+The committed `package.json` version stays `0.0.0-dev` deliberately: a
+version is stated in exactly one place, ever. (Git-dep installs will show
+`0.0.0-dev` in lockfiles — they pin by commit, so the version string is
+cosmetic there.)
 
 ## Working with AI coding agents
 
