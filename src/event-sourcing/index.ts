@@ -1,0 +1,25 @@
+// ═══ @mcorrigan89/kernel/event-sourcing ═════════════════════════════════════
+//
+// Opt-in, per-aggregate event sourcing on top of the kernel's shared event
+// log. Nothing here changes the state-stored path — the choice is made
+// inside a domain folder (EventSourcedEntity + EventSourcedRepository
+// instead of BaseEntity + a row repository) and is invisible above it: same
+// message kit, same modules, same buses, same delivery machinery.
+//
+// Deliberately NOT here (yet): projection checkpoints/rebuild and snapshots.
+// Live subscribers already work through the (durable) event bus; rebuildable
+// read models are a second phase.
+
+export { EventSourcedEntity } from './entity.js';
+export {
+  memoryEventStore,
+  StaleStreamError,
+  type AppendArgs,
+  type EventStore,
+  type StoredEvent,
+} from './store.js';
+export {
+  EventSourcedRepository,
+  type EventSourcedRepositoryDeps,
+} from './repository.js';
+export { pgEventStore, type PgEventStoreOptions } from '../adapters/event-store.js';

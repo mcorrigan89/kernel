@@ -149,6 +149,25 @@ const ctx = makeCtx({
 // …dispatch, then assert on events.published / events.delivered
 ```
 
+Event-sourced aggregate (only in domains that use
+`@mcorrigan89/kernel/event-sourcing` — check before assuming):
+
+```ts
+class Account extends EventSourcedEntity {
+  static blank(id: string) { return new Account(id); }  // for replay
+  withdraw(cents: number) {
+    if (cents > this.balance) return err(new InsufficientFunds(...));
+    this.raise(new WithdrewEvent({ cents }));  // NEVER assign fields in domain methods —
+    return ok(undefined);                      // applyEvent is the only mutator
+  }
+  protected applyEvent(event: DomainEventLike) { /* pure fold — no clocks, no I/O */ }
+}
+// handler: load → domain method → save. NO eventBus.publish — the append IS
+// the save, and save() returns Result (StaleStreamError on concurrent write):
+const saved = await accounts.save(account);
+if (saved.isErr()) return err(saved.error);
+```
+
 ## Choosing `kind` — it sets the agent's retry policy
 
 Pick by what the caller should DO next, not by where the failure came from:
@@ -219,6 +238,9 @@ not remove them.
 - **`Err(kernel.module_not_enabled)` / `Err(kernel.permission_denied)`** →
   the caller's `grants` lack the message's `module`/`permission`. This is
   entitlement working; do not weaken metadata to make a call pass.
+- **`kernel.stale_stream` (StaleStreamError)** → an event-sourced save lost
+  an optimistic-concurrency race. Not a bug: reload the aggregate, re-apply
+  the intent, retry once. Never bump `persistedVersion` by hand.
 - **`bus: handler already registered` / `catalog: duplicate message name`**
   (thrown at startup) → a message was registered twice; remove one.
 - **`module '<name>': ...`** → a wiring failure inside `defineModule`; the

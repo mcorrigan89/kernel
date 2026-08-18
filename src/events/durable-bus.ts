@@ -155,6 +155,22 @@ export class DurableEventBus implements IEventBus {
     await this.deliver(entries);
   }
 
+  async publishPersisted(entries: PendingEvent[]): Promise<void> {
+    if (entries.length === 0) return;
+    const store = this.deps.txBuffer.getStore();
+    // rows are already written (with their eventLogIds) — the durable bus
+    // still owes each subscriber a delivery row in the same transaction
+    await this.deps.outbox.enqueue(
+      this.outboxRowsFor(entries),
+      store ? store.tx : this.deps.rootClient,
+    );
+    if (store) {
+      store.pending.push(...entries);
+      return;
+    }
+    await this.deliver(entries);
+  }
+
   private outboxRowsFor(entries: PendingEvent[]): OutboxEntry[] {
     const notBefore = new Date(Date.now() + this.graceMs);
     return entries.flatMap((entry) =>

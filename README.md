@@ -437,6 +437,66 @@ payments) need provider-level idempotency keys — forward the derived key.
 Explicit keys work too: set `ctx.idempotencyKey` from a client-supplied
 `Idempotency-Key` header and user-facing commands dedupe the same way.
 
+## Event sourcing (optional, per aggregate)
+
+`@mcorrigan89/kernel/event-sourcing` adds true event sourcing where a domain
+wants it — without changing anything for domains that don't. The unifying
+design: **a stream is the same event log, plus two columns.** Sourced
+appends fill `stream_id`/`stream_version`; a partial unique index on the
+pair IS the optimistic-concurrency check; state-stored domains keep writing
+rows with NULL coordinates. One table, one delivery pipeline — the durable
+bus, outbox, idempotency, and causation chain serve both kinds of event
+identically.
+
+```ts
+import { EventSourcedEntity, EventSourcedRepository, pgEventStore } from '@mcorrigan89/kernel/event-sourcing';
+
+class Account extends EventSourcedEntity {
+  balance = 0;
+  static blank(id: string) { return new Account(id); }   // for replay
+  withdraw(cents: number) {
+    if (cents > this.balance) return err(new InsufficientFunds(...));
+    this.raise(new WithdrewEvent({ cents }));            // the event IS the mutation
+    return ok(undefined);
+  }
+  protected applyEvent(event: DomainEventLike) {         // the ONLY state mutator —
+    switch (event.eventType) {                           // shared by raise() and replay,
+      case 'accounts.withdrew':                          // so live and rehydrated state
+        this.balance -= event.data['cents'] as number;   // cannot diverge
+        break;
+    }
+  }
+}
+
+const accounts = new EventSourcedRepository<Account>({
+  store: pgEventStore(),                 // or memoryEventStore() in tests
+  eventBus, txBuffer: txStorage, rootClient: pool,
+  hydrate: (id) => Account.blank(id),
+});
+
+// in a handler — note there is no separate publish: THE APPEND IS THE SAVE
+const account = await accounts.load(id);              // read stream, replay
+const withdrew = account.withdraw(cents);             // raise → apply + record
+if (withdrew.isErr()) return err(withdrew.error);
+const saved = await accounts.save(account);           // append @ expectedVersion
+if (saved.isErr()) return err(saved.error);           // StaleStreamError → 409, retryable
+```
+
+The append rides the command's ambient transaction; delivery stays strictly
+after commit (the repository hands persisted entries to the bus via
+`publishPersisted` — no second write, so dual-write is structurally
+impossible). A concurrent writer loses with `StaleStreamError` — a
+`DomainError` of kind `conflict`, so HTTP 409, agent retry guidance, and
+rollback all come from machinery you already have. Migration DDL for an
+existing `event_log` table is in the `pgEventStore` doc comment.
+
+Deliberately deferred: projection checkpoints/rebuild and snapshots — live
+subscribers already work through the (durable) bus; rebuildable read models
+are a second phase. And the calibration from the design discussion stands:
+most domains don't need this. Source the aggregates where history IS the
+domain (ledgers, official records); keep the rest state-stored. The choice
+is per-aggregate and invisible above the domain folder.
+
 ## Roadmap
 
 The roadmap is empty — the durable bus was its last item. Future additions

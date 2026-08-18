@@ -14,6 +14,10 @@
       "types": "./dist/context.d.ts",
       "default": "./dist/context.js"
     },
+    "./event-sourcing": {
+      "types": "./dist/event-sourcing/index.d.ts",
+      "default": "./dist/event-sourcing/index.js"
+    },
     "./actors": {
       "types": "./dist/actors.d.ts",
       "default": "./dist/actors.js"

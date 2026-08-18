@@ -76,6 +76,10 @@ export function captureEventBus(): CapturedEventBus {
     async publish(events: DomainEventLike[], meta?: EventMeta) {
       for (const event of events) bus.published.push({ event, meta });
     },
+    async publishPersisted(entries: PendingEvent[]) {
+      for (const { event, meta } of entries) bus.published.push({ event, meta });
+      await bus.deliver(entries);
+    },
     async deliver(entries: PendingEvent[]) {
       bus.delivered.push(entries);
       for (const { event, meta, eventLogId } of entries) {

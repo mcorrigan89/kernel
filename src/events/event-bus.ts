@@ -77,6 +77,14 @@ export interface IEventBus {
    * Outside one: persists and delivers immediately — meta is required.
    */
   publish(events: DomainEventLike[], meta?: EventMeta): Promise<void>;
+  /**
+   * Hand the bus events ALREADY persisted by something else (an EventStore
+   * append, an import job) — buffers/delivers/enqueues exactly like publish,
+   * but never writes log rows. Entries must carry meta and their assigned
+   * eventLogId. This is the seam event-sourced repositories publish through:
+   * for them the append IS the save, so a second write would be a bug.
+   */
+  publishPersisted(entries: PendingEvent[]): Promise<void>;
   /** Deliver already-committed events (called by the transaction middleware). */
   deliver(entries: PendingEvent[]): Promise<void>;
 }
@@ -128,6 +136,18 @@ export class InMemoryEventBus implements IEventBus {
     if (!meta) throw new Error('event-bus: publish outside a transaction requires explicit meta');
     const entries = events.map((event) => ({ event, meta }));
     await this.deps.logWriter.write(entries, this.deps.rootClient);
+    await this.deliver(entries);
+  }
+
+  async publishPersisted(entries: PendingEvent[]): Promise<void> {
+    if (entries.length === 0) return;
+    const store = this.deps.txBuffer.getStore();
+    if (store) {
+      // transactional path: rows are already written with the tx client —
+      // just join the after-commit delivery buffer
+      store.pending.push(...entries);
+      return;
+    }
     await this.deliver(entries);
   }
 
