@@ -11,6 +11,7 @@
 // read models are a second phase.
 
 export { EventSourcedEntity } from './entity.js';
+export { applies, type AppliesOptions, type ApplierRegistrar } from './applies.js';
 export {
   memoryEventStore,
   StaleStreamError,
@@ -22,4 +23,10 @@ export {
   EventSourcedRepository,
   type EventSourcedRepositoryDeps,
 } from './repository.js';
+export {
+  memorySnapshotStore,
+  type SnapshotStore,
+  type StreamSnapshot,
+} from './snapshot.js';
 export { pgEventStore, type PgEventStoreOptions } from '../adapters/event-store.js';
+export { pgSnapshotStore, type PgSnapshotStoreOptions } from '../adapters/snapshot-store.js';

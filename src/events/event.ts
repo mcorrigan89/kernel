@@ -34,17 +34,29 @@ export interface EventClass<TEvent extends DomainEventLike = DomainEventLike> {
  *   // error), and the schema's .describe()s document the event for any
  *   // surface that wants to render it:
  *   class InvoiceSent extends defineEvent('invoices.sent', invoiceSentPayload) {}
+ *
+ * The schema form also preserves the eventType STRING LITERAL in the types
+ * (`eventType: 'invoices.sent'`, not `string`) — which is what lets a
+ * discriminated union of events narrow in a switch or ts-pattern match.
+ * The typed form can't: explicitly supplying TData disables inference for
+ * the remaining type parameters, so its literal widens to `string` (a TS
+ * limitation — there is no partial type-argument inference). Sourced
+ * aggregates should prefer the schema form anyway: their payloads are
+ * long-lived storage, and the schema is what validates them on replay.
  */
 export function defineEvent<TData extends Record<string, unknown>>(
   eventType: string,
 ): { readonly eventType: string; new (data: TData): DomainEventLike & { data: TData } };
-export function defineEvent<TSchema extends z.ZodType>(
-  eventType: string,
+export function defineEvent<TSchema extends z.ZodType, TType extends string = string>(
+  eventType: TType,
   schema: TSchema,
 ): {
-  readonly eventType: string;
+  readonly eventType: TType;
   readonly payloadSchema: TSchema;
-  new (data: z.output<TSchema>): DomainEventLike & { data: z.output<TSchema> };
+  new (data: z.output<TSchema>): DomainEventLike & {
+    readonly eventType: TType;
+    data: z.output<TSchema>;
+  };
 };
 export function defineEvent(eventType: string, schema?: z.ZodType) {
   return class {

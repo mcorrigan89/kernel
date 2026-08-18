@@ -160,13 +160,26 @@ class Account extends EventSourcedEntity {
     this.raise(new WithdrewEvent({ cents }));  // NEVER assign fields in domain methods —
     return ok(undefined);                      // applyEvent is the only mutator
   }
-  protected applyEvent(event: DomainEventLike) { /* pure fold — no clocks, no I/O */ }
+  // pure fold — no clocks, no randomness, no I/O. Use applies(): payload
+  // types flow from the event class (no casts), schema-form events are
+  // parsed on replay, unknown event types throw. NEVER delete an on(...)
+  // for an event type that still exists in replayable history — retire one
+  // deliberately with { unknown: 'ignore' } and a comment saying why.
+  protected applyEvent = applies((on) => {
+    on(WithdrewEvent, ({ cents }) => { this.balance -= cents; });
+  });
 }
 // handler: load → domain method → save. NO eventBus.publish — the append IS
 // the save, and save() returns Result (StaleStreamError on concurrent write):
 const saved = await accounts.save(account);
 if (saved.isErr()) return err(saved.error);
 ```
+
+Snapshots (only if the repository has a `snapshots` config): the aggregate
+implements `toSnapshot()`/`fromSnapshot(state)` as an explicit hand-written
+pair. After changing the snapshot's shape, bump the repository's
+`snapshots.schemaVersion` — NEVER write snapshot-migration code; stale
+snapshots are ignored and replay rebuilds them.
 
 ## Choosing `kind` — it sets the agent's retry policy
 

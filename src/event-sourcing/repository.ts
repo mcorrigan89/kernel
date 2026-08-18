@@ -23,6 +23,7 @@
 import { err, ok, type Result } from 'neverthrow';
 import type { EventMeta, IEventBus, PendingEvent } from '../events/event-bus.js';
 import type { EventSourcedEntity } from './entity.js';
+import type { SnapshotStore, StreamSnapshot } from './snapshot.js';
 import type { EventStore, StaleStreamError } from './store.js';
 
 interface TxBufferAccess {
@@ -39,21 +40,103 @@ export interface EventSourcedRepositoryDeps<T extends EventSourcedEntity> {
   /** construct an EMPTY instance for replay — expose a static like
    *  `Account.blank(id)` if your constructor is private */
   hydrate: (id: string) => T;
+  /** OPT-IN snapshotting — the entity must implement toSnapshot/fromSnapshot.
+   *  Snapshots are a cache (see snapshot.ts): written best-effort during
+   *  load, from committed history only, and invalidated (not migrated) by
+   *  bumping schemaVersion. */
+  snapshots?: {
+    store: SnapshotStore;
+    /** write a fresh snapshot when a load replays at least this many events
+     *  past the last one (default 100) */
+    every?: number;
+    /** bump after refactoring the entity's snapshot shape (default 1) */
+    schemaVersion?: number;
+    /** best-effort failures land here (default: silently ignored — a lost
+     *  snapshot costs one longer replay, nothing else) */
+    onError?: (error: unknown, streamId: string) => void;
+  };
 }
 
 export class EventSourcedRepository<T extends EventSourcedEntity> {
   constructor(private readonly deps: EventSourcedRepositoryDeps<T>) {}
 
   /** Read the stream and fold it into a fresh instance; undefined when the
-   *  stream doesn't exist (no events = the aggregate was never created). */
+   *  stream doesn't exist (no events = the aggregate was never created).
+   *
+   *  With snapshots configured: restore from the newest valid snapshot and
+   *  replay only the tail; when the tail was long, write a fresh snapshot —
+   *  best-effort, via the ROOT client, and only of already-committed history,
+   *  so a snapshot can never capture state that later rolls back and a
+   *  failed write can never fail a command. */
   async load(id: string): Promise<T | undefined> {
     const txStore = this.deps.txBuffer.getStore();
     const client = txStore ? txStore.tx : this.deps.rootClient;
-    const stored = await this.deps.store.readStream(id, client);
-    if (stored.length === 0) return undefined;
-    const entity = this.deps.hydrate(id);
+    const config = this.deps.snapshots;
+
+    let entity: T | undefined;
+    let fromVersion = 0;
+    if (config) {
+      const snapshot = await this.loadSnapshot(id, client, config);
+      if (snapshot) {
+        entity = this.deps.hydrate(id);
+        entity.restoreFromSnapshot(snapshot.state, snapshot.version);
+        fromVersion = snapshot.version;
+      }
+    }
+
+    const stored = await this.deps.store.readStream(id, client, fromVersion);
+    if (!entity && stored.length === 0) return undefined;
+    entity ??= this.deps.hydrate(id);
     entity.loadFromHistory(stored);
+
+    // the replay itself is the trigger: a long tail means the cache is stale
+    if (config && stored.length >= (config.every ?? 100)) {
+      await this.writeSnapshot(id, entity, config);
+    }
     return entity;
+  }
+
+  private async loadSnapshot(
+    id: string,
+    client: unknown,
+    config: NonNullable<EventSourcedRepositoryDeps<T>['snapshots']>,
+  ): Promise<StreamSnapshot | undefined> {
+    try {
+      const snapshot = await config.store.load(id, client);
+      // schema mismatch = invalidation, not migration: ignore and full-replay
+      if (!snapshot || snapshot.schemaVersion !== (config.schemaVersion ?? 1)) return undefined;
+      return snapshot;
+    } catch (error) {
+      config.onError?.(error, id); // cache miss semantics — replay covers it
+      return undefined;
+    }
+  }
+
+  private async writeSnapshot(
+    id: string,
+    entity: T,
+    config: NonNullable<EventSourcedRepositoryDeps<T>['snapshots']>,
+  ): Promise<void> {
+    if (!entity.toSnapshot) {
+      throw new Error(
+        `event-sourcing: snapshots configured but ${entity.constructor.name} has no toSnapshot() — implement the pair or remove the config`,
+      );
+    }
+    try {
+      // ROOT client on purpose: this state is committed history (we just
+      // read it), and the write must never ride — or fail — the command's tx
+      await config.store.save(
+        id,
+        {
+          version: entity.persistedVersion,
+          schemaVersion: config.schemaVersion ?? 1,
+          state: entity.toSnapshot(),
+        },
+        this.deps.rootClient,
+      );
+    } catch (error) {
+      config.onError?.(error, id);
+    }
   }
 
   /** Append the entity's raised events at its persistedVersion, then hand

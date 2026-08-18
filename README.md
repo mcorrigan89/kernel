@@ -449,7 +449,11 @@ bus, outbox, idempotency, and causation chain serve both kinds of event
 identically.
 
 ```ts
-import { EventSourcedEntity, EventSourcedRepository, pgEventStore } from '@mcorrigan89/kernel/event-sourcing';
+import { applies, EventSourcedEntity, EventSourcedRepository, pgEventStore } from '@mcorrigan89/kernel/event-sourcing';
+
+// schema-form events: payloads validated at construction AND on replay, and
+// the eventType literal survives into the types
+class WithdrewEvent extends defineEvent('accounts.withdrew', z.object({ cents: z.int() })) {}
 
 class Account extends EventSourcedEntity {
   balance = 0;
@@ -459,13 +463,15 @@ class Account extends EventSourcedEntity {
     this.raise(new WithdrewEvent({ cents }));            // the event IS the mutation
     return ok(undefined);
   }
-  protected applyEvent(event: DomainEventLike) {         // the ONLY state mutator —
-    switch (event.eventType) {                           // shared by raise() and replay,
-      case 'accounts.withdrew':                          // so live and rehydrated state
-        this.balance -= event.data['cents'] as number;   // cannot diverge
-        break;
-    }
-  }
+  // the ONLY state mutator — shared by raise() and replay, so live and
+  // rehydrated state cannot diverge. applies() types each payload from its
+  // event class (a typo'd field is a compile error, no casts), parses
+  // replayed rows against the event's schema, and throws on any event type
+  // with no applier — so an unregistered event can't even be RAISED: the
+  // first entity test catches the missing case.
+  protected applyEvent = applies((on) => {
+    on(WithdrewEvent, ({ cents }) => { this.balance -= cents; });
+  });
 }
 
 const accounts = new EventSourcedRepository<Account>({
@@ -482,6 +488,14 @@ const saved = await accounts.save(account);           // append @ expectedVersio
 if (saved.isErr()) return err(saved.error);           // StaleStreamError → 409, retryable
 ```
 
+Prefer compile-time exhaustiveness instead? The schema form preserves
+`eventType` as a string literal, so a discriminated union of your event
+instance types narrows in a plain `switch` (with an `assertNever` default)
+or a [ts-pattern](https://github.com/gvergnaud/ts-pattern) `.exhaustive()`
+match — at the cost of maintaining the union yourself. Either style still
+wants the runtime unknown-event throw: deleting a legacy event class
+silently removes it from any union, but its rows are still in the stream.
+
 The append rides the command's ambient transaction; delivery stays strictly
 after commit (the repository hands persisted entries to the bus via
 `publishPersisted` — no second write, so dual-write is structurally
@@ -490,9 +504,34 @@ impossible). A concurrent writer loses with `StaleStreamError` — a
 rollback all come from machinery you already have. Migration DDL for an
 existing `event_log` table is in the `pgEventStore` doc comment.
 
-Deliberately deferred: projection checkpoints/rebuild and snapshots — live
-subscribers already work through the (durable) bus; rebuildable read models
-are a second phase. And the calibration from the design discussion stands:
+**Snapshots (opt-in, for long streams).** Loading replays the whole stream —
+fine for hundreds of events, slow for the account with years of history.
+Opt in per repository and the aggregate implements a serialize/restore pair:
+
+```ts
+class Account extends EventSourcedEntity {
+  override toSnapshot() { return { balance: this.balance }; }
+  override fromSnapshot(state) { this.balance = state['balance'] as number; }
+}
+const accounts = new EventSourcedRepository<Account>({
+  ...,
+  snapshots: { store: pgSnapshotStore(), every: 100, schemaVersion: 1 },
+});
+```
+
+Loads restore from the newest snapshot and replay only the tail; a load that
+replays ≥ `every` events writes a fresh one. Snapshots are a CACHE, never
+truth: written best-effort (from committed history only, via the root client
+— a failed write can never fail a command, and a snapshot can never capture
+state that later rolled back), and schema changes are handled by bumping
+`schemaVersion` — stale snapshots are ignored and replay rebuilds them, so
+events need upcasting forever but snapshots never do. Drop the table any
+time; nothing is lost. DDL in the `pgSnapshotStore` doc comment;
+`memorySnapshotStore()` for tests.
+
+Deliberately deferred: projection checkpoints/rebuild — live subscribers
+already work through the (durable) bus; rebuildable read models are a second
+phase. And the calibration from the design discussion stands:
 most domains don't need this. Source the aggregates where history IS the
 domain (ledgers, official records); keep the rest state-stored. The choice
 is per-aggregate and invisible above the domain folder.

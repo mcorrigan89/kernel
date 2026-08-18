@@ -68,6 +68,18 @@ export abstract class EventSourcedEntity {
     return drained;
   }
 
+  // ── snapshot support (OPTIONAL — implement BOTH to enable snapshots) ──────
+  //
+  // A snapshot is a CACHE of the fold, never truth: hand-write the pair as
+  // an explicit contract (never a reflection dump), and when you refactor
+  // the state shape, bump the repository's snapshots.schemaVersion instead
+  // of migrating — stale snapshots are simply ignored and replay rebuilds.
+
+  /** serialize the folded state — everything fromSnapshot needs to restore */
+  toSnapshot?(): Record<string, unknown>;
+  /** restore the folded state — the inverse of toSnapshot */
+  fromSnapshot?(state: Record<string, unknown>): void;
+
   // ── repository-only methods below: public because the repository lives in
   //    another module, but no handler or domain method should ever call them.
 
@@ -82,6 +94,18 @@ export abstract class EventSourcedEntity {
     }
     const last = events[events.length - 1];
     if (last) this.version = last.streamVersion;
+  }
+
+  /** Restore from a snapshot instead of replaying from zero — the tail of
+   *  the stream still replays on top. Repository-only. */
+  public restoreFromSnapshot(state: Record<string, unknown>, version: number): void {
+    if (!this.fromSnapshot) {
+      throw new Error(
+        `event-sourcing: ${this.constructor.name} has no fromSnapshot() — implement the toSnapshot/fromSnapshot pair or remove the repository's snapshots config`,
+      );
+    }
+    this.fromSnapshot(state);
+    this.version = version;
   }
 
   /** Advance the persisted version after a successful append. Repository-only
