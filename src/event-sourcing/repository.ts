@@ -40,6 +40,19 @@ export interface EventSourcedRepositoryDeps<T extends EventSourcedEntity> {
   /** construct an EMPTY instance for replay — expose a static like
    *  `Account.blank(id)` if your constructor is private */
   hydrate: (id: string) => T;
+  /** OPT-IN checkpoint anchoring: replay starts AT the newest event whose
+   *  type matches (inclusive — its payload is the seed state your fold
+   *  applies), so everything before it is never read again. This is the
+   *  tier-3 migration / close-the-books boundary: the checkpoint is an
+   *  ORDINARY domain event a migration script appends through the normal
+   *  save path; the kernel only anchors loads on it. Rows below the newest
+   *  checkpoint become provably dead to replay — archiving them is your
+   *  (deliberate, human) ops decision. */
+  checkpoint?: {
+    /** the seeding event type(s) — e.g. 'accounts.migrated_v2', or several
+     *  when a stream has more than one kind of boundary */
+    eventType: string | string[];
+  };
   /** OPT-IN snapshotting — the entity must implement toSnapshot/fromSnapshot.
    *  Snapshots are a cache (see snapshot.ts): written best-effort during
    *  load, from committed history only, and invalidated (not migrated) by
@@ -73,11 +86,15 @@ export class EventSourcedRepository<T extends EventSourcedEntity> {
     const client = txStore ? txStore.tx : this.deps.rootClient;
     const config = this.deps.snapshots;
 
+    // replay anchors on whichever is LATER: the newest checkpoint event
+    // (replayed inclusively — it seeds state) or a valid snapshot (which
+    // already folds everything up to its version)
+    const checkpointVersion = await this.latestCheckpoint(id, client);
     let entity: T | undefined;
-    let fromVersion = 0;
+    let fromVersion = checkpointVersion !== undefined ? checkpointVersion - 1 : 0;
     if (config) {
       const snapshot = await this.loadSnapshot(id, client, config);
-      if (snapshot) {
+      if (snapshot && snapshot.version >= (checkpointVersion ?? 0)) {
         entity = this.deps.hydrate(id);
         entity.restoreFromSnapshot(snapshot.state, snapshot.version);
         fromVersion = snapshot.version;
@@ -94,6 +111,18 @@ export class EventSourcedRepository<T extends EventSourcedEntity> {
       await this.writeSnapshot(id, entity, config);
     }
     return entity;
+  }
+
+  private async latestCheckpoint(id: string, client: unknown): Promise<number | undefined> {
+    const config = this.deps.checkpoint;
+    if (!config) return undefined;
+    if (!this.deps.store.latestVersionOf) {
+      throw new Error(
+        'event-sourcing: checkpoint configured but the EventStore does not implement latestVersionOf()',
+      );
+    }
+    const types = Array.isArray(config.eventType) ? config.eventType : [config.eventType];
+    return this.deps.store.latestVersionOf(id, types, client);
   }
 
   private async loadSnapshot(

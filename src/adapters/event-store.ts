@@ -11,6 +11,8 @@
 //   CREATE UNIQUE INDEX event_log_stream_version_key
 //     ON event_log (stream_id, stream_version)
 //     WHERE stream_id IS NOT NULL;
+//   -- only needed if you use checkpoints (repository `checkpoint` config):
+//   CREATE INDEX event_log_stream_type_idx ON event_log (stream_id, event_type);
 //
 // State-stored domains keep writing rows with NULL coordinates; sourced
 // appends fill them, and that partial unique index IS the optimistic-
@@ -65,6 +67,10 @@ export function pgEventStore(options: PgEventStoreOptions = {}): EventStore {
     `VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ` +
     `ON CONFLICT (${col.streamId}, ${col.streamVersion}) WHERE ${col.streamId} IS NOT NULL DO NOTHING`;
 
+  const latestSql =
+    `SELECT max(${col.streamVersion}) AS v FROM ${table} ` +
+    `WHERE ${col.streamId} = $1 AND ${col.eventType} = ANY($2)`;
+
   const readSql =
     `SELECT ${col.id} AS id, ${col.eventType} AS event_type, ${col.payload} AS payload, ` +
     `${col.occurredAt} AS occurred_at, ${col.streamId} AS stream_id, ${col.streamVersion} AS stream_version ` +
@@ -98,6 +104,14 @@ export function pgEventStore(options: PgEventStoreOptions = {}): EventStore {
         }
       }
       return ok(undefined);
+    },
+
+    async latestVersionOf(streamId, eventTypes, client) {
+      const result = (await (client as QueryableClient).query(latestSql, [streamId, eventTypes])) as {
+        rows: { v: number | string | null }[];
+      };
+      const version = result.rows[0]?.v;
+      return version == null ? undefined : Number(version);
     },
 
     async readStream(streamId, client, fromVersion = 0) {

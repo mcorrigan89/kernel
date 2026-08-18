@@ -529,12 +529,98 @@ events need upcasting forever but snapshots never do. Drop the table any
 time; nothing is lost. DDL in the `pgSnapshotStore` doc comment;
 `memorySnapshotStore()` for tests.
 
-Deliberately deferred: projection checkpoints/rebuild — live subscribers
-already work through the (durable) bus; rebuildable read models are a second
-phase. And the calibration from the design discussion stands:
+**Checkpoints (opt-in): migrations and closing the books.** When the domain
+remodels — or a period formally closes — seal the past with an ORDINARY
+domain event whose payload seeds the new state, and anchor loads on it:
+
+```ts
+class MigratedV2Event extends defineEvent('accounts.migrated_v2',
+  z.object({ balance: z.int(), currency: z.string() })) {}
+
+// in the fold — the genesis RESETS state instead of incrementing it:
+on(MigratedV2Event, ({ balance, currency }) => {
+  this.balance = balance;
+  this.currency = currency;
+});
+
+const accounts = new EventSourcedRepository<Account>({
+  ...,
+  checkpoint: { eventType: 'accounts.migrated_v2' },   // string | string[]
+});
+```
+
+Load replays from the newest checkpoint INCLUSIVE (its payload is the seed),
+so everything below it is never read again — old event types' appliers can
+be deleted rather than kept forever, and archiving pre-checkpoint rows to
+cold storage becomes provably safe (that stays a deliberate ops script; the
+kernel provides the safety condition, not the delete button). The migration
+itself is ordinary code: a script running as the `seed`/`system` actor loads
+each stream with the OLD code, computes state, raises the genesis event, and
+saves through the normal append path — versions keep counting, so optimistic
+concurrency never notices. Snapshots compose: the repository anchors on
+whichever is later, checkpoint or valid snapshot.
+
+The evolution ladder, in order of reach: (1) tolerant folds — new fields get
+defaults in the applier; (2) keep the old `on(...)` case — a rename means
+both event classes fold the same way, and never delete a case for a type
+still in replayable history; (3) checkpoint — the domain truly remodeled.
+Reach for (3) rarely: it's the annual-remodel tool, and using it for a field
+rename shreds the history that justified event sourcing.
+
+And the calibration from the design discussion stands:
 most domains don't need this. Source the aggregates where history IS the
 domain (ledgers, official records); keep the rest state-stored. The choice
 is per-aggregate and invisible above the domain folder.
+
+## Projections: rebuildable read models
+
+`@mcorrigan89/kernel/projections` folds the event log into query-shaped
+tables of your own — and works for BOTH kinds of domain, because state-stored
+and event-sourced aggregates write the same log. The log ends up with two
+kinds of consumer, deliberately split:
+
+- the **(durable) event bus** drives *reactions* — dispatch a command, send
+  an email. External side effects, at-least-once, per-subscriber retries.
+- the **projection runner** drives *derived state* — fold into tables,
+  **exactly-once** (each batch's table writes and checkpoint advance commit
+  in ONE transaction — a crash rolls back both, so a fold can never
+  double-apply or skip), rebuildable, allowed to lag by design.
+
+```ts
+import { defineProjection, ProjectionRunner, pgEventLogSource, pgProjectionCheckpoints }
+  from '@mcorrigan89/kernel/projections';
+
+export const invoiceSummary = defineProjection('invoice-summary', (on) => {
+  // typed like the applies() fold: payloads flow from the event class,
+  // schema-form events are verified; unknown event types are IGNORED —
+  // a projection folds the whole app's log and cares about a few types
+  on(InvoiceSentEvent, async ({ invoiceId, totalCents }, event, client) => {
+    await upsertSummary(client, invoiceId, totalCents);  // client = the runner's tx
+  });
+}, { truncate: (client) => clearSummaries(client) });
+
+const runner = new ProjectionRunner({
+  source: pgEventLogSource(),              // reads the log in position order
+  checkpoints: pgProjectionCheckpoints(),  // one cursor row per projection
+  runner: pgTransactions(pool),            // the SAME TransactionRunner commands use
+  projections: [invoiceSummary],
+});
+runner.start();                            // or tick()/catchUp() from cron
+
+await runner.rebuild('invoice-summary');   // truncate + reset cursor, atomically
+await runner.catchUp();                    // refold ALL of history — a deploy, not a backfill
+```
+
+DDL: the log gains a global cursor (`ALTER TABLE event_log ADD COLUMN
+position bigserial;` + an index) and one `projection_checkpoints` table —
+both in the adapter doc comments. One honest caveat lives there too:
+bigserial positions commit out of order, so the source only reads rows older
+than a small safety lag (default 3s) — a command transaction held open
+longer than the lag can be skipped, so keep command transactions short or
+raise `safetyLagMs`. A handler error parks ITS projection at its checkpoint
+(loud via `onError`, retried next tick) and never blocks siblings — each
+projection ticks in its own transaction. Queries needing read-your-writes
+should keep answering from the write side; projection lag is a feature.
 
 ## Roadmap
 

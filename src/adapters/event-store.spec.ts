@@ -66,6 +66,20 @@ describe('pgEventStore.append', () => {
   });
 });
 
+describe('pgEventStore.latestVersionOf', () => {
+  it('queries max stream_version over the given types; undefined when none', async () => {
+    const client = fakeClient([{ rows: [{ v: 7 }] }, { rows: [{ v: null }] }]);
+    const store = pgEventStore();
+
+    expect(await store.latestVersionOf!('acc-1', ['acc.migrated_v2', 'acc.period_closed'], client)).toBe(7);
+    expect(client.calls[0]!.sql).toContain('SELECT max(stream_version)');
+    expect(client.calls[0]!.sql).toContain('event_type = ANY($2)');
+    expect(client.calls[0]!.params).toEqual(['acc-1', ['acc.migrated_v2', 'acc.period_closed']]);
+
+    expect(await store.latestVersionOf!('acc-2', ['acc.migrated_v2'], client)).toBeUndefined();
+  });
+});
+
 describe('pgEventStore.readStream', () => {
   it('reads in version order and rehydrates rows (json string or object payload)', async () => {
     const client = fakeClient([

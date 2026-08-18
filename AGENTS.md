@@ -251,6 +251,17 @@ not remove them.
 - **`Err(kernel.module_not_enabled)` / `Err(kernel.permission_denied)`** →
   the caller's `grants` lack the message's `module`/`permission`. This is
   entitlement working; do not weaken metadata to make a call pass.
+- **Read models: bus subscriber vs projection** — reactions with external
+  side effects go through the event bus (`m.on(...)`, at-least-once);
+  derived query tables go through `@mcorrigan89/kernel/projections`
+  (`defineProjection` + `ProjectionRunner`, exactly-once, rebuildable).
+  Never build a queryable table in a bus subscriber — it can't rebuild and
+  it double-applies on redelivery.
+- **Schema evolution in sourced domains** — three tiers, use the smallest:
+  new fields → defaults in the applier; renamed/reshaped events → register
+  BOTH classes with `on(...)`; true remodel → a checkpoint event (see the
+  repository's `checkpoint` config) written by a migration script. Only a
+  checkpoint below an event type permits deleting its applier.
 - **`kernel.stale_stream` (StaleStreamError)** → an event-sourced save lost
   an optimistic-concurrency race. Not a bug: reload the aggregate, re-apply
   the intent, retry once. Never bump `persistedVersion` by hand.

@@ -6,9 +6,9 @@
 // instead of BaseEntity + a row repository) and is invisible above it: same
 // message kit, same modules, same buses, same delivery machinery.
 //
-// Deliberately NOT here (yet): projection checkpoints/rebuild and snapshots.
-// Live subscribers already work through the (durable) event bus; rebuildable
-// read models are a second phase.
+// Rebuildable read models live in the sibling subpath
+// '@mcorrigan89/kernel/projections' — they fold the same log and work for
+// state-stored domains too, so they are not an event-sourcing concern.
 
 export { EventSourcedEntity } from './entity.js';
 export { applies, type AppliesOptions, type ApplierRegistrar } from './applies.js';

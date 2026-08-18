@@ -62,6 +62,10 @@ export interface EventStore {
   /** Read a stream in version order (for rehydration). Pass the ambient tx
    *  client inside a command so loads see the transaction's own view. */
   readStream(streamId: string, client: unknown, fromVersion?: number): Promise<StoredEvent[]>;
+  /** OPTIONAL — required only when the repository configures a checkpoint:
+   *  the highest stream version carrying any of the given event types
+   *  (undefined when none exists). One indexed query in the pg adapter. */
+  latestVersionOf?(streamId: string, eventTypes: string[], client: unknown): Promise<number | undefined>;
 }
 
 /** In-memory store for tests and demos. Appends are immediate (NOT staged
@@ -92,6 +96,12 @@ export function memoryEventStore(): EventStore & { rows: StoredEvent[] } {
       return rows
         .filter((row) => row.streamId === streamId && row.streamVersion > fromVersion)
         .sort((a, b) => a.streamVersion - b.streamVersion);
+    },
+    async latestVersionOf(streamId, eventTypes) {
+      const versions = rows
+        .filter((row) => row.streamId === streamId && eventTypes.includes(row.eventType))
+        .map((row) => row.streamVersion);
+      return versions.length > 0 ? Math.max(...versions) : undefined;
     },
   };
 }

@@ -18,6 +18,10 @@
       "types": "./dist/event-sourcing/index.d.ts",
       "default": "./dist/event-sourcing/index.js"
     },
+    "./projections": {
+      "types": "./dist/projections/index.d.ts",
+      "default": "./dist/projections/index.js"
+    },
     "./actors": {
       "types": "./dist/actors.d.ts",
       "default": "./dist/actors.js"
