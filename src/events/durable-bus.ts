@@ -173,6 +173,16 @@ export class DurableEventBus implements IEventBus {
     await this.deliver(entries);
   }
 
+  async publishImmediate(events: DomainEventLike[], meta: EventMeta): Promise<void> {
+    if (events.length === 0) return;
+    const entries = events.map((event) => ({ event, meta }));
+    // root client throughout — log row AND delivery rows must survive the
+    // surrounding rollback, or the carve-out only half-works
+    await this.deps.logWriter.write(entries, this.deps.rootClient);
+    await this.deps.outbox.enqueue(this.outboxRowsFor(entries), this.deps.rootClient);
+    await this.deliver(entries);
+  }
+
   private outboxRowsFor(entries: PendingEvent[]): OutboxEntry[] {
     const notBefore = new Date(Date.now() + this.graceMs);
     return entries.flatMap((entry) =>

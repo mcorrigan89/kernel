@@ -80,6 +80,11 @@ export function captureEventBus(): CapturedEventBus {
       for (const { event, meta } of entries) bus.published.push({ event, meta });
       await bus.deliver(entries);
     },
+    async publishImmediate(events: DomainEventLike[], meta: EventMeta) {
+      const entries = events.map((event) => ({ event, meta }));
+      for (const entry of entries) bus.published.push({ event: entry.event, meta });
+      await bus.deliver(entries);
+    },
     async deliver(entries: PendingEvent[]) {
       bus.delivered.push(entries);
       for (const { event, meta, eventLogId } of entries) {

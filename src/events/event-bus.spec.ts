@@ -107,3 +107,18 @@ describe('transient event data — the subscriber-only side channel', () => {
     expect(t.writes).toHaveLength(1);
   });
 });
+
+describe('publishImmediate — the audit carve-out', () => {
+  it('writes with the ROOT client and delivers now, even INSIDE a transaction', async () => {
+    const txStore = { tx: 'TX', pending: [] as PendingEvent[], meta: META };
+    const t = setup(txStore); // ambient transaction present
+    const seen: string[] = [];
+    t.bus.subscribe(Sent, { handle: (e) => void seen.push(e.data['id'] as string) });
+
+    await t.bus.publishImmediate([new Sent({ id: 'failed-login' })], META);
+
+    expect(t.writes).toEqual([{ count: 1, client: 'ROOT' }]); // NOT the tx client
+    expect(txStore.pending).toHaveLength(0); // never buffered — survives the rollback
+    expect(seen).toEqual(['failed-login']); // delivered immediately
+  });
+});

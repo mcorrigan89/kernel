@@ -381,6 +381,13 @@ The resulting rows read as a causal tree: the original event at hop 0 with no
 causation, every consequence pointing at the row that triggered it. Cap `hop`
 in your reactive engines and chains terminate structurally.
 
+One deliberate escape hatch: **`publishImmediate(events, meta)`** persists
+and delivers with the ROOT client, outside any ambient transaction — for
+events that must SURVIVE a rollback (the canonical case: a failed login
+returns `err()`, rolling the command back, but failed logins are exactly
+what a security audit needs recorded). Domain events never use it: an event
+that outlives its rolled-back state change is a lie in the audit trail.
+
 Events also carry an optional **transient** side channel —
 `defineEvent<Data, Transient>` — for subscriber-only values that must never
 persist: a raw verification token the email subscriber needs, a request body

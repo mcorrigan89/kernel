@@ -85,6 +85,20 @@ export interface IEventBus {
    * for them the append IS the save, so a second write would be a bug.
    */
   publishPersisted(entries: PendingEvent[]): Promise<void>;
+  /**
+   * THE AUDIT CARVE-OUT: persist and deliver NOW, with the ROOT client,
+   * deliberately ESCAPING any ambient transaction — so the event survives
+   * the surrounding rollback. The motivating case: a failed login returns
+   * err() (rolling the command back), but failed logins are precisely what
+   * a security audit needs recorded. meta is always explicit — a caller
+   * stepping outside the transaction must also state attribution.
+   *
+   * Use ONLY for events that must outlive a rollback. For domain events,
+   * publish() — an event escaping the transaction while its state change
+   * rolls back is a lie in the audit trail. Do not "fix" a carve-out into
+   * publish(), and do not "fix" publish() into this.
+   */
+  publishImmediate(events: DomainEventLike[], meta: EventMeta): Promise<void>;
   /** Deliver already-committed events (called by the transaction middleware). */
   deliver(entries: PendingEvent[]): Promise<void>;
 }
@@ -148,6 +162,15 @@ export class InMemoryEventBus implements IEventBus {
       store.pending.push(...entries);
       return;
     }
+    await this.deliver(entries);
+  }
+
+  async publishImmediate(events: DomainEventLike[], meta: EventMeta): Promise<void> {
+    if (events.length === 0) return;
+    const entries = events.map((event) => ({ event, meta }));
+    // ROOT client on purpose — the write must not join (or die with) any
+    // ambient transaction; that is the entire point of the carve-out
+    await this.deps.logWriter.write(entries, this.deps.rootClient);
     await this.deliver(entries);
   }
 
