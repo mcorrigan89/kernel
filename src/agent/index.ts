@@ -190,3 +190,55 @@ export function agentTools(
     };
   });
 }
+
+// ── the conversation-loop pieces: an adapter and a prompt, NOT a loop ────────
+//
+// The iteration protocol itself (tool_use → tool_result bookkeeping,
+// parallel blocks, stop reasons) is the SDK's job now — Anthropic's tool
+// runner (client.beta.messages.toolRunner) owns it, vendor-maintained. What
+// the kernel owns is the glue only it can provide: the catalog→tool mapping
+// and the prompt text that teaches a model the executeEntry envelope. The
+// two exports below are those halves; the README shows the ~15-line wiring.
+
+/** The tool-discipline system-prompt block — the OTHER HALF of the
+ *  executeEntry envelope contract, versioned with it (if the envelope's
+ *  fields change, this text changes in the same commit; the spec pins the
+ *  pairing). Compose it into your system prompt AFTER your domain framing:
+ *
+ *    const system = `You are the billing assistant for ${org}. …` +
+ *                   '\n\n' + TOOL_DISCIPLINE_PROMPT;
+ */
+export const TOOL_DISCIPLINE_PROMPT = `## Using tools
+- Tools are the ONLY way to read or change data. Never invent ids, values, or records a tool did not return.
+- When the user names something by a human identifier (a name, a reference number), resolve it with a search/list/get tool first, then act on the id the tool returned.
+- Every tool returns JSON with status "success" or "error".
+- On "error": follow \`guidance\` exactly. You may relay \`user_message\` to the user verbatim. Never surface \`code\`, stack traces, or internal identifiers. Retry only when \`retryable\` is true, and never more than once unless guidance says otherwise.
+- Before a destructive or hard-to-reverse action, confirm with the user — unless their last message asked for exactly that action.`;
+
+/** A tool in the raw Anthropic API shape ({ name, description,
+ *  input_schema }) plus the runner's \`run\` — structurally compatible with
+ *  \`betaTool(...)\` and the messages API's \`tools\` param, with NO SDK
+ *  import (the kernel stays dependency-free; you bring the client). */
+export interface AnthropicShapedTool {
+  name: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  run(input: unknown): Promise<string>;
+}
+
+/** agentTools(), pre-shaped for Anthropic's SDK — hand these to betaTool()
+ *  and the tool runner, or pass name/description/input_schema straight to
+ *  messages.create. run() executes through the bus as the ctx's actor and
+ *  always returns an envelope string (never throws). */
+export function anthropicTools(
+  deps: ToolDeps,
+  ctx: CallerContext,
+  sink: ToolEventSink = {},
+): AnthropicShapedTool[] {
+  return agentTools(deps, ctx, sink).map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    input_schema: tool.inputJsonSchema,
+    run: tool.run,
+  }));
+}

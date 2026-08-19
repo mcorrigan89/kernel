@@ -15,14 +15,16 @@ A `Catalog` holds every operation's metadata (name, schemas, permission).
 
 | Import | Gives you |
 | --- | --- |
-| `@mcorrigan89/kernel` | everything below: buses, catalog, middleware, entities, errors, modules, adapters |
+| `@mcorrigan89/kernel` | everything core: buses, catalog, middleware, entities, errors, modules, adapters |
 | `@mcorrigan89/kernel/actors` | the five-actor preset (`user`/`agent`/`rule`/`system`/`seed`) — a side-effect import |
-| `@mcorrigan89/kernel/agent` | `agentTools`, `executeEntry` — the grants-filtered tool inventory for LLM loops |
+| `@mcorrigan89/kernel/registry` | the `ActorRegistry` declaration site — the ONLY correct augmentation target for custom vocabularies |
+| `@mcorrigan89/kernel/agent` | `agentTools`, `executeEntry`, `anthropicTools`, `TOOL_DISCIPLINE_PROMPT` — the grants-filtered tool inventory + the SDK adapter and prompt for conversation loops |
 | `@mcorrigan89/kernel/mcp` | `mcpTools`, `handleMcpToolCall` — the same inventory, MCP-shaped |
+| `@mcorrigan89/kernel/rules` | governed automations: evaluator + typed fact registries (pure, browser-safe), `AutomationEngine`, and the packaged `rulesModule` |
+| `@mcorrigan89/kernel/audit` | the packaged audit domain: `auditModule` (list + explain over the event log), readers |
+| `@mcorrigan89/kernel/event-sourcing` | opt-in per-aggregate ES: `EventSourcedEntity`, `applies` fold, repository, snapshots, checkpoints |
+| `@mcorrigan89/kernel/projections` | rebuildable read models: `defineProjection`, `ProjectionRunner` |
 | `@mcorrigan89/kernel/testing` | `makeCtx`, `grantsFor`, `captureEventBus` — spec helpers |
-
-There is no subpath for the module that declares `ActorRegistry`; see the
-actor rule below before trying to augment it.
 
 ## Rules — do not violate these
 
@@ -251,6 +253,11 @@ not remove them.
 - **`Err(kernel.module_not_enabled)` / `Err(kernel.permission_denied)`** →
   the caller's `grants` lack the message's `module`/`permission`. This is
   entitlement working; do not weaken metadata to make a call pass.
+- **Agent conversations**: never hand-roll the tool_use/tool_result loop —
+  use Anthropic's SDK tool runner with `anthropicTools(deps, ctx)` and
+  compose `TOOL_DISCIPLINE_PROMPT` into the system prompt AFTER the domain
+  framing. If the executeEntry envelope's fields ever change, the prompt
+  constant changes in the same commit (a spec enforces the pairing).
 - **Audit** (only if the app wires `@mcorrigan89/kernel/audit`): the
   `audit.list`/`audit.explain` queries come from the `auditModule` factory —
   never define competing audit messages; extend via the factory's options

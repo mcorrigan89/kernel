@@ -36,6 +36,7 @@ jobs:
           pnpm --filter example-invoices start
           pnpm --filter example-automations start
           pnpm --filter example-rules-only start
+          pnpm --filter example-agent-chat start
 
       # Templates are real compiling TS, version-locked to the kernel; the
       # scaffolder's output must compile AND run against the built dist.

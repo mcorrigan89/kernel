@@ -10,7 +10,7 @@ import {
   QueryBus,
   type CallerContext,
 } from '../index.js';
-import { agentTools, describeWithResultFields, executeEntry, toolNameFor, visibleEntries } from './index.js';
+import { agentTools, describeWithResultFields, executeEntry, toolNameFor, visibleEntries , anthropicTools, TOOL_DISCIPLINE_PROMPT } from './index.js';
 
 const identity = z.object({ orgId: z.uuid() });
 const { command, query } = createMessageKit(identity);
@@ -200,5 +200,29 @@ describe('executeEntry — the no-throw boundary', () => {
       await executeEntry(t.deps, t.catalog.get('invoices.send')!, { invoiceId: 'nope' }, ctxWith(['invoices:write'])),
     );
     expect(out).toMatchObject({ status: 'error', code: 'kernel.invalid_input', kind: 'validation' });
+  });
+});
+
+
+describe('the conversation-loop pieces', () => {
+  it('anthropicTools pre-shapes descriptors for the SDK; run() stays the no-throw envelope', async () => {
+    const t = setup();
+    const tools = anthropicTools(t.deps, ctxWith(['invoices:read', 'invoices:write']));
+    const send = tools.find((tool) => tool.name === 'invoices_send')!;
+    expect(send.input_schema).toMatchObject({ type: 'object' }); // raw API field name
+    expect(send.description).toContain('Result fields'); // glossary rides along
+
+    const errorEnvelope = JSON.parse(await send.run({ invoiceId: 'not-a-uuid' }));
+    expect(errorEnvelope).toMatchObject({ status: 'error', code: 'kernel.invalid_input' });
+  });
+
+  it('TOOL_DISCIPLINE_PROMPT names every envelope field it teaches — the pairing tripwire', () => {
+    // if the executeEntry envelope's field names change, this prompt must
+    // change in the same commit; these assertions are what makes that loud
+    for (const field of ['guidance', 'user_message', 'retryable', 'code']) {
+      expect(TOOL_DISCIPLINE_PROMPT).toContain(`\`${field}\``);
+    }
+    expect(TOOL_DISCIPLINE_PROMPT).toContain('"success" or "error"');
+    expect(TOOL_DISCIPLINE_PROMPT).toContain('Never invent ids');
   });
 });

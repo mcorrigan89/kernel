@@ -110,6 +110,10 @@ Three runnable single-file apps, each `pnpm --filter <name> start`:
   rules layer standing alone: authoring validation, dry-run verdicts with
   explanation trails, fail-closed semantics. No buses — the same zod-only
   code a browser rule-builder runs for live preview.
+- [`examples/agent-chat`](./examples/agent-chat/src/main.ts) — the agent
+  conversation via the SDK's tool runner: `anthropicTools` + the discipline
+  prompt wired in ~15 lines. Prints the derived surface without an API key;
+  runs a live tool-using conversation with one.
 
 ## Scaffolding: `kernel init` / `kernel add domain`
 
@@ -578,6 +582,45 @@ that fires automations server-side drives live rule-preview in a builder UI.
 The evaluator is deterministic and fails closed: a missing fact fails every
 operator, including `!=` — a fact with no answer must never waive a check —
 and the per-check trail makes every verdict explainable in a dry run.
+
+## The conversation loop: an adapter and a prompt, not a loop
+
+The agent iteration protocol (tool_use/tool_result bookkeeping, parallel
+blocks, stop reasons, caps) is the SDK's job — Anthropic's tool runner owns
+it, vendor-maintained. The kernel ships the two halves only it can provide,
+both in `/agent` with zero SDK dependency:
+
+- **`anthropicTools(deps, ctx)`** — `agentTools()` pre-shaped for the SDK
+  (`{ name, description, input_schema, run }`): hand them to `betaTool()`
+  and the runner, or straight to `messages.create`. `run()` dispatches
+  through the bus as the ctx's actor and always returns an envelope string.
+- **`TOOL_DISCIPLINE_PROMPT`** — the system-prompt block that teaches a
+  model the executeEntry envelope contract (follow `guidance`, relay
+  `user_message`, never surface `code`, retry only when `retryable`). It is
+  the envelope's other half, versioned WITH it — a spec asserts the prompt
+  names every envelope field, so they cannot drift apart.
+
+The whole wiring, from an app that already has a catalog:
+
+```ts
+import { anthropicTools, TOOL_DISCIPLINE_PROMPT } from '@mcorrigan89/kernel/agent';
+import Anthropic from '@anthropic-ai/sdk';
+import { betaTool } from '@anthropic-ai/sdk/helpers/beta/json-schema';
+
+const tools = anthropicTools({ catalog, commandBus, queryBus }, ctx);
+const runner = new Anthropic().beta.messages.toolRunner({
+  model: 'claude-sonnet-5', max_tokens: 1024, max_iterations: 8,
+  system: `${yourDomainFraming}\n\n${TOOL_DISCIPLINE_PROMPT}`,
+  messages: [{ role: 'user', content: userMessage }],
+  tools: tools.map((t) => betaTool({ name: t.name, description: t.description,
+    inputSchema: t.input_schema as never, run: t.run })),
+});
+const finalMessage = await runner.runUntilDone();
+```
+
+Conversation persistence, streaming, and the domain half of the system
+prompt stay yours. See [`examples/agent-chat`](./examples/agent-chat/src/main.ts)
+for the complete runnable version (CI-safe without a key; live with one).
 
 ## Testing helpers
 
