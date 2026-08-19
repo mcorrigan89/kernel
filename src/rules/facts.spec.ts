@@ -38,29 +38,21 @@ describe('defineFacts — the compile-time layer', () => {
   });
 
   it('illegal conditions fail to COMPILE — the autocomplete contract', () => {
+    // short alias keeps each case a one-liner, so the formatter can never
+    // wrap the erroring code away from its @ts-expect-error directive
+    type C = ConditionOf<typeof orderFacts>;
     // @ts-expect-error — typo'd fact name
-    const typo: ConditionOf<typeof orderFacts> = { fact: 'order.total_cent', op: '>', value: 1 };
+    const typo: C = { fact: 'order.total_cent', op: '>', value: 1 };
     // @ts-expect-error — '>' is not a string op
-    const wrongOp: ConditionOf<typeof orderFacts> = { fact: 'order.shipping', op: '>', value: 5 };
+    const wrongOp: C = { fact: 'order.shipping', op: '>', value: 5 };
     // @ts-expect-error — numeric fact, string value
-    const wrongValue: ConditionOf<typeof orderFacts> = {
-      fact: 'order.total_cents',
-      op: '==',
-      value: 'x',
-    };
+    const wrongValue: C = { fact: 'order.total_cents', op: '==', value: 'x' };
     // @ts-expect-error — in-list elements must match the fact type
-    const wrongList: ConditionOf<typeof orderFacts> = {
-      fact: 'order.total_cents',
-      op: 'in',
-      value: ['a'],
-    };
-    // @ts-expect-error — boolean facts support only == and !=
-    const boolOp: ConditionOf<typeof orderFacts> = {
-      fact: 'order.rush',
-      op: 'contains',
-      value: true,
-    };
-    void [typo, wrongOp, wrongValue, wrongList, boolOp];
+    const wrongList: C = { fact: 'order.total_cents', op: 'in', value: ['a'] };
+    // @ts-expect-error — boolean facts support only == and != (and exists)
+    const boolOp: C = { fact: 'order.rush', op: 'contains', value: true };
+    const existsOk: C = { fact: 'order.rush', op: 'exists' }; // every kind gets exists
+    void [typo, wrongOp, wrongValue, wrongList, boolOp, existsOk];
     expect(true).toBe(true);
   });
 

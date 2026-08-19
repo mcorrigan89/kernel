@@ -51,26 +51,32 @@ export function defineFacts<const F extends FactRegistry>(facts: F): F {
 // (conditions.ts is the source of truth — if an operator's runtime behavior
 // changes, this table must move with it):
 //
-//   number    == != > >= < <=  ·  in (number[])
-//   string    == != contains   ·  in (string[])
-//   boolean   == !=
-//   T[]       contains (one T — array membership)
+//   every kind   exists (no value — "did this fact resolve?")
+//   number       == != > >= < <=  ·  in (number[])
+//   string       == != contains (case-sensitive)  ·  in (string[])
+//   boolean      == !=
+//   T[]          contains (one T — structural membership)
+//
+// The typed layer deliberately exposes the FLAT subset (leafs in all/any) —
+// nesting and `not` are authored via the plain Conditions type.
 
-type ConditionFor<K, T extends FactValueType> = T extends 'number'
-  ?
-      | { fact: K; op: '==' | '!=' | '>' | '>=' | '<' | '<='; value: number }
-      | { fact: K; op: 'in'; value: number[] }
-  : T extends 'string'
-    ?
-        | { fact: K; op: '==' | '!=' | 'contains'; value: string }
-        | { fact: K; op: 'in'; value: string[] }
-    : T extends 'boolean'
-      ? { fact: K; op: '==' | '!='; value: boolean }
-      : T extends 'string[]'
-        ? { fact: K; op: 'contains'; value: string }
-        : T extends 'number[]'
-          ? { fact: K; op: 'contains'; value: number }
-          : never;
+type ConditionFor<K, T extends FactValueType> =
+  | { fact: K; op: 'exists' } // every kind: "did this fact resolve at all?"
+  | (T extends 'number'
+      ?
+          | { fact: K; op: '==' | '!=' | '>' | '>=' | '<' | '<='; value: number }
+          | { fact: K; op: 'in'; value: number[] }
+      : T extends 'string'
+        ?
+            | { fact: K; op: '==' | '!=' | 'contains'; value: string }
+            | { fact: K; op: 'in'; value: string[] }
+        : T extends 'boolean'
+          ? { fact: K; op: '==' | '!='; value: boolean }
+          : T extends 'string[]'
+            ? { fact: K; op: 'contains'; value: string }
+            : T extends 'number[]'
+              ? { fact: K; op: 'contains'; value: number }
+              : never);
 
 /** The discriminated union of every legal condition over a registry — the
  *  autocomplete surface. Annotate with it directly, or get it inferred via

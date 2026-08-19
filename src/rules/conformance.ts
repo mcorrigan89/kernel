@@ -8,7 +8,10 @@
 //
 // If a vector's expectation ever needs to change, that is a BREAKING change
 // to rule semantics — stored rules will fire differently — and deserves the
-// same ceremony as a wire-format break.
+// same ceremony as a wire-format break. (It has happened once, deliberately:
+// the recursive-grammar adoption changed any([]) from vacuously-true to
+// false, equality from identity to structural, and contains-on-strings from
+// case-insensitive to case-sensitive.)
 //
 // Pure layer: this file imports types only.
 
@@ -24,25 +27,90 @@ export interface ConformanceVector {
 export const CONFORMANCE_VECTORS: ConformanceVector[] = [
   // ── identities ──────────────────────────────────────────────────────────
   {
-    name: 'empty conditions match — a trigger-only rule is legitimate; the trigger is the filter',
-    conditions: {},
-    facts: {},
-    expected: true,
-  },
-  {
-    name: 'all([]) is vacuously true — "no requirements" means always, not never',
+    name: 'all([]) is true — the trigger-only rule convention: "no requirements" means always',
     conditions: { all: [] },
     facts: {},
     expected: true,
   },
   {
-    name: 'any([]) is vacuously true — an absent or empty `any` imposes nothing (differs from engines where any([]) is false)',
+    name: 'any([]) is FALSE — the standard identity (some of nothing is nothing); an empty any can never be satisfied',
     conditions: { any: [] },
+    facts: {},
+    expected: false,
+  },
+  {
+    name: 'all and any in ONE group compose with AND — every all-condition and at least one any-condition',
+    conditions: {
+      all: [{ fact: 'a', op: '==', value: 1 }],
+      any: [
+        { fact: 'b', op: '==', value: 2 },
+        { fact: 'c', op: '==', value: 3 },
+      ],
+    },
+    facts: { a: 1, b: 9, c: 3 },
+    expected: true,
+  },
+  {
+    name: 'a failing all cannot be rescued by a passing any',
+    conditions: {
+      all: [{ fact: 'a', op: '==', value: 1 }],
+      any: [{ fact: 'b', op: '==', value: 2 }],
+    },
+    facts: { a: 0, b: 2 },
+    expected: false,
+  },
+
+  // ── nesting and negation ────────────────────────────────────────────────
+  {
+    name: 'groups nest: all[X, any[Y, Z]] expresses X AND (Y OR Z)',
+    conditions: {
+      all: [
+        { fact: 'total', op: '>', value: 100 },
+        {
+          any: [
+            { fact: 'shipping', op: '==', value: 'overnight' },
+            { fact: 'rush', op: '==', value: true },
+          ],
+        },
+      ],
+    },
+    facts: { total: 150, shipping: 'ground', rush: true },
+    expected: true,
+  },
+  {
+    name: 'not negates its child',
+    conditions: { not: { fact: 'status', op: '==', value: 'closed' } },
+    facts: { status: 'open' },
+    expected: true,
+  },
+  {
+    name: 'CAUTION — not flips a fail-closed leaf: not(zone == x) is TRUE when zone never resolved. Guard with exists when absence must not satisfy.',
+    conditions: { not: { fact: 'zone', op: '==', value: 'restricted' } },
+    facts: {},
+    expected: true,
+  },
+  {
+    name: 'the absence idiom: not(exists) matches only when the fact is truly unresolved',
+    conditions: { not: { fact: 'archived', op: 'exists' } },
     facts: {},
     expected: true,
   },
 
-  // ── fail-closed on absence ──────────────────────────────────────────────
+  // ── exists: the ONE operator with an opinion about absence ──────────────
+  {
+    name: 'exists is true for a resolved fact — including falsy values like 0, "" and false',
+    conditions: { all: [{ fact: 'count', op: 'exists' }] },
+    facts: { count: 0 },
+    expected: true,
+  },
+  {
+    name: 'exists treats null as absent — null means "could not be resolved"',
+    conditions: { all: [{ fact: 'status', op: 'exists' }] },
+    facts: { status: null },
+    expected: false,
+  },
+
+  // ── fail-closed on absence, for every other operator ────────────────────
   {
     name: 'a missing fact fails == rather than throwing',
     conditions: { all: [{ fact: 'nope', op: '==', value: 1 }] },
@@ -55,50 +123,70 @@ export const CONFORMANCE_VECTORS: ConformanceVector[] = [
     facts: {},
     expected: false,
   },
-  {
-    name: 'null is "could not be resolved", and fails closed like absence',
-    conditions: { all: [{ fact: 'zone', op: '==', value: 'restricted' }] },
-    facts: { zone: null },
-    expected: false,
-  },
 
-  // ── strictness ──────────────────────────────────────────────────────────
+  // ── equality is STRUCTURAL, never coercing ──────────────────────────────
   {
-    name: '== is strict — no coercion: "5" does not equal 5',
+    name: '"5" does not equal 5 — no coercion, ever',
     conditions: { all: [{ fact: 'n', op: '==', value: 5 }] },
     facts: { n: '5' },
     expected: false,
   },
   {
-    name: 'numeric ops need numbers on BOTH sides — a string fact fails closed, never compares lexically',
-    conditions: { all: [{ fact: 'n', op: '>', value: 4 }] },
-    facts: { n: '5' },
+    name: 'arrays compare structurally: [1,2] equals [1,2]',
+    conditions: { all: [{ fact: 'pair', op: '==', value: [1, 2] }] },
+    facts: { pair: [1, 2] },
+    expected: true,
+  },
+  {
+    name: 'objects compare structurally',
+    conditions: { all: [{ fact: 'address', op: '==', value: { city: 'Springfield' } }] },
+    facts: { address: { city: 'Springfield' } },
+    expected: true,
+  },
+
+  // ── ordering: numbers, dates, strings — mixed types fail closed ─────────
+  {
+    name: 'numbers order numerically',
+    conditions: { all: [{ fact: 'n', op: '>=', value: 5 }] },
+    facts: { n: 5 },
+    expected: true,
+  },
+  {
+    name: 'ISO-8601 strings order as timestamps',
+    conditions: { all: [{ fact: 'due', op: '<', value: '2026-02-01' }] },
+    facts: { due: '2026-01-15T10:00:00Z' },
+    expected: true,
+  },
+  {
+    name: "the Date.parse trap, closed: '10' > 9 is FALSE — only ISO-shaped strings become timestamps; '10' stays a string and a string never orders against a number",
+    conditions: { all: [{ fact: 'n', op: '>', value: 9 }] },
+    facts: { n: '10' },
     expected: false,
   },
   {
-    name: 'numeric comparison works when both sides are numbers',
-    conditions: { all: [{ fact: 'n', op: '>=', value: 5 }] },
-    facts: { n: 5 },
+    name: 'non-ISO strings order lexicographically',
+    conditions: { all: [{ fact: 'name', op: '<', value: 'b' }] },
+    facts: { name: 'apple' },
     expected: true,
   },
 
   // ── contains: two shapes, one intent ────────────────────────────────────
   {
-    name: 'contains on a string fact is case-insensitive substring',
+    name: 'contains on a string fact is CASE-SENSITIVE substring — normalize in your fact resolver if you want looser matching',
     conditions: { all: [{ fact: 'name', op: 'contains', value: 'ACME' }] },
     facts: { name: 'Acme Corp' },
-    expected: true,
+    expected: false,
   },
   {
-    name: 'contains on an array fact is exact membership — tags are identifiers, not prose',
-    conditions: { all: [{ fact: 'tags', op: 'contains', value: 'Rush' }] },
-    facts: { tags: ['rush'] },
-    expected: false,
+    name: 'contains on an array fact is structural membership — objects in lists match by shape',
+    conditions: { all: [{ fact: 'tags', op: 'contains', value: { kind: 'rush' } }] },
+    facts: { tags: [{ kind: 'rush' }, { kind: 'gift' }] },
+    expected: true,
   },
 
   // ── in ──────────────────────────────────────────────────────────────────
   {
-    name: 'in is value-list membership',
+    name: 'in is value-list membership, compared structurally',
     conditions: { all: [{ fact: 'status', op: 'in', value: ['open', 'review'] }] },
     facts: { status: 'review' },
     expected: true,
@@ -110,26 +198,79 @@ export const CONFORMANCE_VECTORS: ConformanceVector[] = [
     expected: false,
   },
 
-  // ── composition ─────────────────────────────────────────────────────────
+  // ── malformed leaves fail closed — for EVERY operator ───────────────────
   {
-    name: 'all AND any compose: every `all` must hold and at least one `any`',
-    conditions: {
-      all: [{ fact: 'a', op: '==', value: 1 }],
-      any: [
-        { fact: 'b', op: '==', value: 2 },
-        { fact: 'c', op: '==', value: 3 },
-      ],
-    },
-    facts: { a: 1, b: 9, c: 3 },
+    name: 'a comparison with a missing value is malformed, not a wildcard: == fails',
+    conditions: { all: [{ fact: 'n', op: '==' } as never] },
+    facts: { n: 5 },
+    expected: false,
+  },
+  {
+    name: 'a comparison with a missing value fails != too — without this, a bare != would match every resolved fact',
+    conditions: { all: [{ fact: 'n', op: '!=' } as never] },
+    facts: { n: 5 },
+    expected: false,
+  },
+
+  // ── numeric edges ────────────────────────────────────────────────────────
+  {
+    name: 'NaN equals nothing — including itself',
+    conditions: { all: [{ fact: 'n', op: '==', value: Number.NaN }] },
+    facts: { n: Number.NaN },
+    expected: false,
+  },
+  {
+    name: 'non-finite numbers never order: Infinity > 1 is false (comparable() requires finite)',
+    conditions: { all: [{ fact: 'n', op: '>', value: 1 }] },
+    facts: { n: Number.POSITIVE_INFINITY },
+    expected: false,
+  },
+
+  // ── structural equality: the honest limitations ──────────────────────────
+  {
+    name: 'object equality is KEY-ORDER-SENSITIVE (JSON.stringify semantics) — {a,b} ≠ {b,a}; normalize in your resolver if order varies',
+    conditions: { all: [{ fact: 'obj', op: '==', value: { a: 1, b: 2 } }] },
+    facts: { obj: { b: 2, a: 1 } },
+    expected: false,
+  },
+  {
+    name: 'a Date fact never EQUALS an ISO string value (equality is structural, not coercing)…',
+    conditions: { all: [{ fact: 'due', op: '==', value: '2026-01-15T00:00:00.000Z' }] },
+    facts: { due: new Date('2026-01-15T00:00:00.000Z') },
+    expected: false,
+  },
+  {
+    name: '…but a Date fact ORDERS against an ISO string value (both become timestamps)',
+    conditions: { all: [{ fact: 'due', op: '<=', value: '2026-01-15T00:00:00.000Z' }] },
+    facts: { due: new Date('2026-01-15T00:00:00.000Z') },
     expected: true,
   },
   {
-    name: 'a failing `all` cannot be rescued by a passing `any`',
-    conditions: {
-      all: [{ fact: 'a', op: '==', value: 1 }],
-      any: [{ fact: 'b', op: '==', value: 2 }],
-    },
-    facts: { a: 0, b: 2 },
+    name: 'an ISO-SHAPED but invalid string stays a string: "2026-99-99" orders lexicographically, not as a date',
+    conditions: { all: [{ fact: 's', op: '>', value: '2026-98' }] },
+    facts: { s: '2026-99-99' },
+    expected: true,
+  },
+
+  // ── contains and negation edges ──────────────────────────────────────────
+  {
+    name: 'contains with the empty string is true for any string fact (substring semantics) — authoring layers should reject empty needles',
+    conditions: { all: [{ fact: 'name', op: 'contains', value: '' }] },
+    facts: { name: 'anything' },
+    expected: true,
+  },
+  {
+    name: 'double negation cancels: not(not(x)) is x',
+    conditions: { not: { not: { fact: 'n', op: '==', value: 1 } } },
+    facts: { n: 1 },
+    expected: true,
+  },
+
+  // ── malformed nodes degrade, never crash ────────────────────────────────
+  {
+    name: 'an unrecognised node shape makes its branch false — a hand-edited or half-migrated rule row must not take down the chain',
+    conditions: { all: [{} as never] },
+    facts: {},
     expected: false,
   },
 ];

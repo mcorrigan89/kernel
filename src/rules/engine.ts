@@ -195,13 +195,30 @@ export class AutomationEngine implements IEventHandler {
     const rules = await this.deps.store.rulesFor(event, meta);
 
     for (const rule of rules) {
+      try {
+        await this.evaluateRule(rule, event, meta);
+      } catch (error) {
+        // per-rule isolation: a crashing authority()/facts.resolve() (or a
+        // bug anywhere in one rule's path) is reported and skips THAT rule —
+        // its siblings still get judged
+        this.deps.logger.warn({ ruleId: rule.id, err: error }, 'automation rule crashed — skipped');
+      }
+    }
+  }
+
+  private async evaluateRule(
+    rule: RuleLike,
+    event: DomainEventLike,
+    meta: EventMeta,
+  ): Promise<void> {
+    {
       // (4) parse the stored definition DEFENSIVELY — authoring-time
       //     validity is about the past; this is about now. A rule that no
       //     longer parses is skipped and named, never a crash mid-chain.
       const parsed = ruleDefinition.safeParse(rule.definition);
       if (!parsed.success) {
         this.deps.logger.warn({ ruleId: rule.id }, 'automation rule definition invalid — skipped');
-        continue;
+        return;
       }
 
       // (5) build the rule's caller context: the app says what it acts WITH
@@ -283,7 +300,13 @@ export class AutomationEngine implements IEventHandler {
     // input (authors may override); identity is NOT here: the bus injects
     // it from ctx, which is why a rule can never act across tenants no
     // matter what its stored document claims
-    const input = { ...this.deps.inputFromEvent?.(event), ...action.input };
+    let input: Record<string, unknown>;
+    try {
+      input = { ...this.deps.inputFromEvent?.(event), ...action.input };
+    } catch (error) {
+      this.deps.logger.warn({ err: error, command: action.command }, 'inputFromEvent crashed');
+      return { command: action.command, input: action.input, outcome: 'crashed' };
+    }
     const base = { command: action.command, input };
 
     const entry = this.deps.catalog.get(action.command);

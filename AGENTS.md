@@ -271,7 +271,14 @@ not remove them.
   factory taking the app's kit; messages are minted at composition time so
   identity injection and the catalog work natively.
 - **Automations** (only if the app wires `@mcorrigan89/kernel/rules`):
-  rules are data (`ruleSchema`), actions must be cataloged commands in the
+  the condition grammar is recursive — leafs, `{all/any}` groups (both keys
+  AND-compose; `any: []` is FALSE), and `not`. `exists` is the only operator
+  that passes on absence; everything else fails closed — and `not` FLIPS a
+  fail-closed leaf, so when authoring `not(x == v)`, add an
+  `{fact: x, op: 'exists'}` guard if absence must not satisfy. Equality is
+  structural, `contains` on strings is case-sensitive. Semantics are pinned
+  in CONFORMANCE_VECTORS — never change a vector's expectation.
+  Rules are data (`ruleSchema`), actions must be cataloged commands in the
   `ruleActions(catalog)` vocabulary — mark commands whose inputs are
   unknowable at authoring time with `agent: { expose: true, ruleAction:
 false }`. Never dispatch from a rule outside the engine; never raise the

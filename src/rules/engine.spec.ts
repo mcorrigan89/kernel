@@ -174,7 +174,7 @@ describe('AutomationEngine — the governed dispatch', () => {
       id: 'r2',
       name: 'many actions',
       definition: {
-        conditions: {},
+        conditions: { all: [] },
         actions: [
           { command: 'nope.missing', input: {} },
           { command: 'invoices.escalate', input: {} }, // ruleAction: false — enforced at dispatch
@@ -200,7 +200,7 @@ describe('AutomationEngine — the governed dispatch', () => {
       id: 'r3',
       once: true,
       definition: {
-        conditions: {},
+        conditions: { all: [] },
         actions: [{ command: 'invoices.send_reminder', input: { note: 'fail' } }],
       },
     };
@@ -240,5 +240,109 @@ describe('AutomationEngine — the governed dispatch', () => {
   it('ruleActions() is the enforced vocabulary: exposed commands minus ruleAction:false', async () => {
     const t = setup([]);
     expect(ruleActions(t.catalog).map((entry) => entry.name)).toEqual(['invoices.send_reminder']);
+  });
+});
+
+describe('AutomationEngine — isolation and context edges', () => {
+  it('a crashing authority() skips THAT rule and its siblings still fire', async () => {
+    const second: RuleLike = { ...RULE, id: 'rule-2', name: 'second' };
+    let calls = 0;
+    const t = setup([RULE, second], {
+      authority: async () => {
+        if (calls++ === 0) throw new Error('grants service down');
+        return {
+          grants: { modules: new Set(['billing']), permissions: new Set(['invoices:write']) },
+          identity: { orgId: ORG },
+        };
+      },
+    });
+    await t.engine.handle(overdueEvent, meta());
+    expect(t.seen).toHaveLength(1); // the second rule fired despite the first crashing
+    expect(t.logs).toContain('automation rule crashed — skipped');
+  });
+
+  it('a crashing facts.resolve() is isolated the same way', async () => {
+    const second: RuleLike = { ...RULE, id: 'rule-2', name: 'second' };
+    let calls = 0;
+    const t = setup([RULE, second], {
+      facts: {
+        async resolve(_ctx, event) {
+          if (calls++ === 0) throw new Error('query bus exploded');
+          return Object.fromEntries(Object.entries(event.data).map(([k, v]) => [`event.${k}`, v]));
+        },
+      },
+    });
+    await t.engine.handle(overdueEvent, meta());
+    expect(t.seen).toHaveLength(1);
+    expect(t.logs).toContain('automation rule crashed — skipped');
+  });
+
+  it('a crashing inputFromEvent becomes an action OUTCOME; sibling actions still dispatch', async () => {
+    const rule: RuleLike = {
+      id: 'r-multi',
+      name: 'two actions',
+      definition: {
+        conditions: { all: [] },
+        actions: [
+          { command: 'invoices.send_reminder', input: {} },
+          { command: 'invoices.send_reminder', input: { invoiceId: INVOICE, note: 'explicit' } },
+        ],
+      },
+    };
+    let calls = 0;
+    const t = setup([rule], {
+      inputFromEvent: () => {
+        if (calls++ === 0) throw new Error('bad event shape');
+        return {};
+      },
+    });
+    await t.engine.handle(overdueEvent, meta());
+    expect(t.evaluations[0]!.dispatched.map((d) => d.outcome)).toEqual([
+      'crashed',
+      'ok', // the author-supplied invoiceId carried the second action
+    ]);
+    expect(t.seen).toHaveLength(1);
+  });
+
+  it('rule dispatches carry the full reaction context: rule actor, hop+1, causation, automation transport', async () => {
+    const t = setup([RULE]);
+    const contexts: CallerContext[] = [];
+    // a spy middleware sees exactly what every other middleware would
+    t.engine['deps'].commandBus.use({
+      async execute(_message, ctx, next) {
+        contexts.push(ctx);
+        return next();
+      },
+    });
+    await t.engine.handle(overdueEvent, meta({ hop: 1, eventLogId: 'evt-99' }));
+    expect(contexts[0]).toMatchObject({
+      actor: { type: 'rule', ruleId: 'rule-1' },
+      hop: 2,
+      causationEventId: 'evt-99',
+      transport: 'automation',
+    });
+  });
+
+  it('rules with nested/not/exists conditions evaluate through the engine with a full trail', async () => {
+    const nested: RuleLike = {
+      id: 'r-nested',
+      name: 'nested',
+      definition: {
+        conditions: {
+          all: [
+            { fact: 'event.totalCents', op: 'exists' },
+            { not: { fact: 'event.totalCents', op: '<', value: 5000 } }, // 9000 is not below the floor
+          ],
+        },
+        actions: [{ command: 'invoices.send_reminder', input: {} }],
+      },
+    };
+    const t = setup([nested]);
+    await t.engine.handle(overdueEvent, meta());
+    expect(t.seen).toHaveLength(1);
+    expect(t.evaluations[0]!.checks.map((check) => [check.op, check.passed])).toEqual([
+      ['exists', true],
+      ['<', false], // the raw leaf verdict; not() flipped it to satisfy the rule
+    ]);
   });
 });

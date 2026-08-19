@@ -89,8 +89,14 @@ export interface RuleLike {
  *  tooling maps over it. Deduplicated, order-preserving. */
 export function ruleRefs(definition: RuleDefinition): { facts: string[]; commands: string[] } {
   const facts = new Set<string>();
-  for (const condition of definition.conditions.all ?? []) facts.add(condition.fact);
-  for (const condition of definition.conditions.any ?? []) facts.add(condition.fact);
+  const walk = (node: unknown): void => {
+    if (typeof node !== 'object' || node === null) return;
+    if ('fact' in node) facts.add((node as { fact: string }).fact);
+    if ('not' in node) walk((node as { not: unknown }).not);
+    if ('all' in node) for (const child of (node as { all: unknown[] }).all ?? []) walk(child);
+    if ('any' in node) for (const child of (node as { any: unknown[] }).any ?? []) walk(child);
+  };
+  walk(definition.conditions);
   const commands = new Set<string>();
   for (const action of definition.actions) commands.add(action.command);
   return { facts: [...facts], commands: [...commands] };

@@ -277,3 +277,83 @@ describe('rulesModule — the packaged rule-management domain', () => {
     expect(custom.catalog.get('rules.create')!.module).toBe('workflows');
   });
 });
+
+describe('rulesModule — edges', () => {
+  it('set_status and update on unknown rules return RuleNotFound; update revalidates the vocabulary', async () => {
+    const t = setup();
+    const missing = await t.buses.commandBus.send(
+      new t.rules.messages.SetRuleStatusCommand({ ruleId: 'nope', status: 'disabled' }),
+      t.ctx,
+    );
+    expect(missing._unsafeUnwrapErr()).toBeInstanceOf(RuleNotFound);
+
+    const created = (
+      await t.buses.commandBus.send(
+        new t.rules.messages.CreateRuleCommand({
+          name: 'valid rule',
+          trigger: 'invoices.overdue',
+          definition: DEFINITION,
+        }),
+        t.ctx,
+      )
+    )._unsafeUnwrap();
+    const badUpdate = await t.buses.commandBus.send(
+      new t.rules.messages.UpdateRuleCommand({
+        ruleId: created.id,
+        name: 'valid rule',
+        trigger: 'nope.event',
+        definition: DEFINITION,
+        once: false,
+      }),
+      t.ctx,
+    );
+    expect(badUpdate._unsafeUnwrapErr()).toBeInstanceOf(RuleValidationFailed);
+  });
+
+  it('dry_run handles the recursive grammar — exists, not, nesting — with the trail', async () => {
+    const t = setup();
+    const dry = (
+      await t.buses.queryBus.send(
+        new t.rules.messages.DryRunRuleQuery({
+          definition: {
+            conditions: {
+              all: [
+                { fact: 'event.totalCents', op: 'exists' },
+                { not: { any: [{ fact: 'event.totalCents', op: '<', value: 100 }] } },
+              ],
+            },
+            actions: [{ command: 'invoices.send_reminder', input: {} }],
+          },
+          facts: { 'event.totalCents': 900 },
+        }),
+        t.ctx,
+      )
+    )._unsafeUnwrap();
+    expect(dry.matched).toBe(true);
+    expect(dry.checks).toHaveLength(2);
+  });
+
+  it('builder_options degrades gracefully without catalog/facts/triggers', async () => {
+    const kit = createMessageKit(z.object({ orgId: z.uuid() }));
+    const catalog = new Catalog();
+    const buses = {
+      commandBus: new CommandBus(catalog),
+      queryBus: new QueryBus(catalog),
+      eventBus: captureEventBus() as IEventBus,
+    };
+    const bare = rulesModule({ kit, repository: memoryRuleRepository() }); // no catalog/facts/triggers
+    composeModules(buses, {}, [bare.module]);
+    const ctx: CallerContext = {
+      requestId: 'r',
+      transport: 'test',
+      actor: { type: 'user', userId: 'u1' },
+      grants: { modules: new Set(['automations']), permissions: new Set(['rules:read']) },
+      identity: { orgId: ORG },
+      hop: 0,
+    };
+    const vocabulary = (
+      await buses.queryBus.send(new bare.messages.BuilderOptionsQuery({}), ctx)
+    )._unsafeUnwrap();
+    expect(vocabulary).toEqual({ facts: [], actions: [], triggers: [] });
+  });
+});
