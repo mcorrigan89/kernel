@@ -143,6 +143,9 @@ export function auditModule<TDeps = unknown>(options: AuditModuleOptions) {
   }) {}
 
   const module: KernelModule<TDeps> = defineModule<TDeps>(moduleKey, (m) => {
+    // the packaged domain declares its module + permissions; ROLE grants are
+    // the app's (a package never knows your role vocabulary)
+    m.entitlements((registry) => registry.declareModule(moduleKey).declarePermissions(permission));
     m.query(AuditListQuery, () => ({
       async handle(msg: InstanceType<typeof AuditListQuery>) {
         const { eventType, actorType, cursor, limit } = msg.payload;

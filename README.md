@@ -99,8 +99,10 @@ Three runnable single-file apps, each `pnpm --filter <name> start`:
 - [`examples/invoices`](./examples/invoices/src/main.ts) — the whole core
   architecture: custom actor vocabulary, entity + events, the onion,
   transactional event log, a reactive subscriber, the agent tool inventory,
-  and the audit surface installed as a packaged domain (its finale asks
-  `audit.explain` "why did the receipt happen?" — through the bus).
+  the audit surface installed as a packaged domain (its finale asks
+  `audit.explain` "why did the receipt happen?" — through the bus), and
+  grants resolved from the EntitlementRegistry — with the same denial shown
+  at two disclosure tiers, viewer vs support.
 - [`examples/automations`](./examples/automations/src/main.ts) — rules WITH
   the kernel, from BOTH sources: hardcoded typed policy and a rule created
   at runtime through the packaged `rulesModule`, merged in one store the
@@ -439,6 +441,52 @@ something declares at least one member, `Actor` is `never` and no context can
 be constructed: the compiler forcing the vocabulary to be stated is the
 point. Exhaustive `switch`es over `actor.type` then cover your real actors,
 not a superset.
+
+## Declaring authority: the EntitlementRegistry
+
+The middleware always ENFORCED entitlements; the registry is where the
+vocabulary is DECLARED — with the domain, collected at composition, so
+deleting a domain removes its module key and grants (no orphaned
+`gis:write` in anyone's role):
+
+```ts
+const registry = new EntitlementRegistry();
+
+// in each module's wiring — its module key, permissions, baseline role grants:
+m.entitlements((r) => r.declareModule('billing').grant('admin', 'invoices:write'));
+// packaged domains declare module + permissions; ROLES are always yours to grant:
+registry.grant('admin', 'audit:read', 'rules:read', 'rules:write');
+
+// compose with catalog + registry and the vocabulary is VERIFIED at boot —
+// a typo'd permission on a message stops the process with the misspelling
+// named, instead of creating an operation nobody can ever call:
+composeModules({ ...buses, catalog, entitlements: registry }, deps, modules);
+
+// the transport's grants resolution collapses to a lookup:
+grants: { modules: tenantModules, permissions: registry.permissionsFor(session.role) }
+```
+
+`registry.crossCheck(catalog)` also reports `unusedPermissions` (drift, not
+errors), and `registry.snapshot({ role: filter })` renders the permissions
+matrix for admin UIs — never wired to any transport by the kernel; exposing
+it is an app decision behind a permission-gated message.
+
+**Denial disclosure is a per-caller policy.** Authorization topology is
+reconnaissance data, so what a DENIED caller's error teaches is graduated:
+
+```ts
+new EntitlementMiddleware(catalog, {
+  registry,
+  disclosure: (ctx) =>
+    ctx.grants.permissions.has('entitlements:read')
+      ? 'holders' // "held by roles: admin" — staff agents
+      : 'requirement', // names the permission (the default)
+  // 'none' — generic denial, nothing learned
+});
+```
+
+Whatever the caller learns, logs always get full detail — disclosure gates
+model/user context, never observability.
 
 ## Domain modeling: deliberately small
 

@@ -64,7 +64,16 @@ m.query(...); m.on(Event, 'subscriber-name', ...); })` value; the
    builder that resolves identity/grants and delegates to the kernel's
    `callerContext(...)` (hop 0, fresh requestId); reactive code uses
    `reactionContext(...)` (hop+1, causation). Never hand-write the literal.
-10. **Declare the actor vocabulary via the preset import or the /registry
+10. **Declare authority in the module, resolve grants from the registry.**
+    Each module's `m.entitlements((r) => r.declareModule(...).grant(...))`
+    declares its module key, permissions, and baseline role grants; packaged
+    domains declare module + permissions only (roles are the app's). Compose
+    with `catalog` + `entitlements` present and the vocabulary is verified at
+    boot — never add a permission string to a message without declaring it.
+    Denial disclosure ('none' | 'requirement' | 'holders') is a per-caller
+    policy on the EntitlementMiddleware; `registry.snapshot()` is exposed
+    only behind a permission-gated message, never freely.
+11. **Declare the actor vocabulary via the preset import or the /registry
     subpath — never a root augmentation.** Either
     `import '@mcorrigan89/kernel/actors'` once, anywhere in the build graph,
     or `declare module '@mcorrigan89/kernel/registry' { interface
@@ -321,6 +330,10 @@ false }`. Never dispatch from a rule outside the engine; never raise the
 - **`kernel.stale_stream` (StaleStreamError)** → an event-sourced save lost
   an optimistic-concurrency race. Not a bug: reload the aggregate, re-apply
   the intent, retry once. Never bump `persistedVersion` by hand.
+- **`composeModules: entitlement vocabulary check failed`** (thrown at
+  startup) → a message references a permission or module no module declared.
+  Fix the typo, or add the declaration to the owning module's
+  `m.entitlements(...)` — never by removing the registry from compose.
 - **`bus: handler already registered` / `catalog: duplicate message name`**
   (thrown at startup) → a message was registered twice; remove one.
 - **`module '<name>': ...`** → a wiring failure inside `defineModule`; the
@@ -353,7 +366,7 @@ false }`. Never dispatch from a rule outside the engine; never raise the
 - Event persistence: `EventLogWriter` (shipped: `pgEventLogWriter`; ORM
   writers are ~15 lines of app code).
 - Actor vocabulary: `import '@mcorrigan89/kernel/actors'` (additive,
-  compile-time only). Not augmentable from app code — see rule 10.
+  compile-time only). Not augmentable from app code — see rule 11.
 - Middleware: implement `IBusMiddleware`; order in `use()` is outermost-first.
 
 ## Smaller helpers worth knowing before you write your own

@@ -70,9 +70,15 @@ export class ModuleNotEnabledError extends DomainError {
   readonly code = 'kernel.module_not_enabled';
   readonly kind = 'entitlement' as const;
   readonly userMessage: string;
+  /** set by the EntitlementMiddleware per its disclosure policy — how much
+   *  a denied caller learns is a per-caller decision, not a constant */
+  guidance?: string;
   constructor(public readonly module: string) {
     super(`module '${module}' is not enabled for this caller`);
     this.userMessage = `This feature (${module}) is not enabled for your organization.`;
+  }
+  override get agentGuidance(): string {
+    return this.guidance ?? DEFAULT_GUIDANCE[this.kind];
   }
 }
 
@@ -80,8 +86,13 @@ export class PermissionDeniedError extends DomainError {
   readonly code = 'kernel.permission_denied';
   readonly kind = 'permission' as const;
   readonly userMessage = 'Your role does not allow this action.';
+  /** set by the EntitlementMiddleware per its disclosure policy */
+  guidance?: string;
   constructor(public readonly permission: string) {
     super(`caller lacks permission '${permission}'`);
+  }
+  override get agentGuidance(): string {
+    return this.guidance ?? DEFAULT_GUIDANCE[this.kind];
   }
 }
 

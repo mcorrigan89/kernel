@@ -41,7 +41,11 @@ export {
   type Next,
 } from './context.js';
 export { LoggingMiddleware, type LoggerLike } from './middleware/logging.js';
-export { EntitlementMiddleware } from './middleware/entitlement.js';
+export {
+  EntitlementMiddleware,
+  type DenialDisclosure,
+  type EntitlementMiddlewareOptions,
+} from './middleware/entitlement.js';
 export {
   TransactionMiddleware,
   type TransactionOptions,
@@ -72,6 +76,11 @@ export {
 export { pgIdempotencyStore, type PgIdempotencyStoreOptions } from './adapters/idempotency.js';
 export { createTxStorage, type TxStorage, type TxStore } from './middleware/tx-storage.js';
 export { defineEvent, type DomainEventLike, type EventClass } from './events/event.js';
+export {
+  EntitlementRegistry,
+  type EntitlementCrossCheck,
+  type EntitlementSnapshot,
+} from './entitlements.js';
 export { EventSummarizerRegistry, type EventSummarizer } from './events/summarizer.js';
 export {
   InMemoryEventBus,

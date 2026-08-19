@@ -246,6 +246,10 @@ export function rulesModule<TDeps = unknown>(options: RulesModuleOptions) {
   }) {}
 
   const module: KernelModule<TDeps> = defineModule<TDeps>(moduleKey, (m) => {
+    // module + permissions declared by the package; role grants stay yours
+    m.entitlements((registry) =>
+      registry.declareModule(moduleKey).declarePermissions(readPermission, writePermission),
+    );
     m.query(ListRulesQuery, () => ({
       async handle(msg: InstanceType<typeof ListRulesQuery>) {
         const { status, trigger } = msg.payload;

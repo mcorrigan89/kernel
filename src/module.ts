@@ -25,6 +25,8 @@
 import type { CommandBus, IMessageHandler, QueryBus } from './bus.js';
 import type { IEventBus, IEventHandler } from './events/event-bus.js';
 import type { EventSummarizer, EventSummarizerRegistry } from './events/summarizer.js';
+import type { Catalog } from './catalog.js';
+import type { EntitlementRegistry } from './entitlements.js';
 import type { DomainEventLike, EventClass } from './events/event.js';
 import type { MessageClass } from './messages.js';
 
@@ -56,6 +58,10 @@ export interface ModuleWiring<TDeps> {
    *  registry; silently dropped otherwise (presentation data — a module
    *  must not force apps to care about it). */
   summaries(map: Record<string, EventSummarizer>): void;
+  /** THIS domain's authority vocabulary: its module key, its permissions,
+   *  and (app modules only — packaged domains never know your roles) its
+   *  baseline role grants. Silently dropped without a composed registry. */
+  entitlements(declare: (registry: EntitlementRegistry) => void): void;
 }
 
 export interface ModuleBuses {
@@ -64,6 +70,12 @@ export interface ModuleBuses {
   eventBus: IEventBus;
   /** optional — compose one to collect modules' event summaries (audit) */
   summaries?: EventSummarizerRegistry | undefined;
+  /** optional — compose one to collect modules' authority declarations;
+   *  with `catalog` also present, composeModules cross-checks every
+   *  message's module/permission against it and THROWS on unknowns */
+  entitlements?: EntitlementRegistry | undefined;
+  /** optional — enables the compose-time entitlement cross-check */
+  catalog?: Catalog | undefined;
 }
 
 export interface KernelModule<TDeps> {
@@ -88,6 +100,9 @@ export function defineModule<TDeps>(
         onAll: (subscriberName, factory) =>
           buses.eventBus.subscribeAll(factory(deps), { name: subscriberName }),
         summaries: (map) => buses.summaries?.register(map),
+        entitlements: (declare) => {
+          if (buses.entitlements) declare(buses.entitlements);
+        },
       };
       try {
         build(wiring);
@@ -117,5 +132,28 @@ export function composeModules<TDeps>(
     }
     seen.add(mod.name);
     mod.wire(buses, deps);
+  }
+
+  // the authority cross-check: a message referencing an undeclared
+  // permission/module would be PERMANENTLY UNCALLABLE (no grants will ever
+  // contain the typo) — stop the boot with the misspelling named, the same
+  // wiring-is-correct-or-nothing-boots guarantee registration already has.
+  // (Unused declarations are NOT errors — read registry.crossCheck() to
+  // report drift.)
+  if (buses.entitlements && buses.catalog) {
+    const report = buses.entitlements.crossCheck(buses.catalog);
+    const problems = [
+      ...report.unknownPermissions.map(
+        (p) => `'${p.message}' requires undeclared permission '${p.permission}'`,
+      ),
+      ...report.unknownModules.map(
+        (m) => `'${m.message}' keyed to undeclared module '${m.module}'`,
+      ),
+    ];
+    if (problems.length > 0) {
+      throw new Error(
+        `composeModules: entitlement vocabulary check failed:\n  ${problems.join('\n  ')}`,
+      );
+    }
   }
 }

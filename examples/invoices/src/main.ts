@@ -1,8 +1,10 @@
 // A complete @mcorrigan89/kernel consumer in one file: an in-memory invoices
 // app exercising the whole surface — custom actor vocabulary, message kit,
 // entity + events, the middleware onion, transactional event log, a reactive
-// subscriber continuing the causal chain, the agent tool inventory, and the
-// audit surface installed as a PACKAGED DOMAIN (three lines — see section 8).
+// subscriber continuing the causal chain, the agent tool inventory, the
+// audit surface installed as a PACKAGED DOMAIN (three lines — see section 8),
+// and authority declared in modules + resolved from the EntitlementRegistry
+// (verified at compose; denial disclosure per caller — sections 4, 7, 9, 10).
 //
 // Run it:   pnpm --filter example-invoices start   (or: node src/main.ts)
 
@@ -12,6 +14,7 @@ import {
   BaseEntity,
   callerContext,
   Catalog,
+  EntitlementRegistry,
   CommandBus,
   composeModules,
   createMessageKit,
@@ -105,6 +108,16 @@ const catalog = new Catalog();
 const commandBus = new CommandBus(catalog);
 const queryBus = new QueryBus(catalog);
 const logger = { info: () => {}, warn: () => {}, error: () => {} };
+// the authority vocabulary — DECLARED by modules (section 7), verified at
+// compose (section 9), resolved into grants per session (section 10)
+const registry = new EntitlementRegistry();
+// denial disclosure is a per-caller policy: support staff learn which roles
+// hold a permission; everyone else learns only the requirement
+const entitlement = new EntitlementMiddleware(catalog, {
+  registry,
+  disclosure: (ctx) =>
+    ctx.grants.permissions.has('entitlements:read') ? 'holders' : 'requirement',
+});
 const eventBus = new InMemoryEventBus({
   logWriter,
   rootClient: db,
@@ -113,10 +126,10 @@ const eventBus = new InMemoryEventBus({
 });
 commandBus.use(
   new LoggingMiddleware(logger),
-  new EntitlementMiddleware(catalog),
+  entitlement,
   new TransactionMiddleware(runner, txStorage, eventBus),
 );
-queryBus.use(new LoggingMiddleware(logger), new EntitlementMiddleware(catalog));
+queryBus.use(new LoggingMiddleware(logger), entitlement);
 
 // ── 5. The domain: one entity, its events, its errors.
 class InvoiceCreatedEvent extends defineEvent<{ invoiceId: string; amountCents: number }>(
@@ -232,7 +245,7 @@ const toDTO = (invoice: Invoice) => ({
 
 interface Deps {
   commandBus: CommandBus; // for the reactive subscriber's dispatch
-  grants: { modules: Set<string>; permissions: Set<string> };
+  registry: EntitlementRegistry; // the reaction resolves its authority from it
 }
 
 const billingModule = defineModule<Deps>('billing', (m) => {
@@ -272,6 +285,15 @@ const billingModule = defineModule<Deps>('billing', (m) => {
     },
   }));
 
+  // the domain declares its own authority vocabulary — module key,
+  // permissions, baseline role grants. Deleting this domain deletes them.
+  m.entitlements((r) =>
+    r
+      .declareModule('billing')
+      .grant('admin', 'invoices:read', 'invoices:write')
+      .grant('viewer', 'invoices:read'),
+  );
+
   // the reactive subscriber lives WITH its domain and carries the stable
   // name a durable bus would track deliveries by
   m.on(InvoiceSentEvent, 'receipt-issuer', (deps) => ({
@@ -282,7 +304,10 @@ const billingModule = defineModule<Deps>('billing', (m) => {
           reactionContext({
             meta, // → hop+1, causation = the invoices.sent row
             actor: { type: 'system', name: 'receipt-issuer' },
-            grants: deps.grants,
+            grants: {
+              modules: new Set(deps.registry.modules),
+              permissions: deps.registry.permissionsFor('admin'), // org-level authority
+            },
             identity: { tenantId: 'acme', byUserId: 'system' },
           }),
         )
@@ -314,14 +339,24 @@ const auditReader: AuditLogReader = {
 const audit = auditModule({ kit, reader: auditReader });
 
 // ── 9. Compose the modules — one call, before anything dispatches.
+// catalog + entitlements present → the authority vocabulary is VERIFIED: a
+// typo'd permission on any message stops the boot with the misspelling named.
+composeModules(
+  { commandBus, queryBus, eventBus, catalog, entitlements: registry },
+  { commandBus, registry },
+  [billingModule, audit.module],
+);
+
+// role grants for PACKAGED domains are the app's call (they declare module +
+// permissions; they never know your roles) — and app-level roles live here too:
+registry.grant('admin', 'audit:read');
+registry.grant('support', 'entitlements:read', 'invoices:read');
+
+// grants resolution collapses to a lookup — this is what makeCallerContext does per session:
 const grants = {
-  modules: new Set(['billing', 'audit']),
-  permissions: new Set(['invoices:read', 'invoices:write', 'audit:read']),
+  modules: new Set(registry.modules),
+  permissions: registry.permissionsFor('admin'),
 };
-composeModules({ commandBus, queryBus, eventBus }, { commandBus, grants }, [
-  billingModule,
-  audit.module,
-]);
 
 // ── 10. Run a scenario.
 // callerContext pins hop 0 and mints the requestId — a real transport wraps
@@ -344,16 +379,29 @@ console.log('sent:', sent.isOk());
 const again = await commandBus.send(new SendInvoiceCommand({ invoiceId: invoice.id }), ctx);
 console.log('second send:', again.isErr() ? `refused (${again._unsafeUnwrapErr().code})` : 'BUG');
 
-// entitlement: a reader cannot write
+// entitlement: a viewer cannot write — and what the DENIAL teaches is the
+// disclosure policy: a viewer learns only the requirement…
 const reader: typeof ctx = {
   ...ctx,
-  grants: { modules: new Set(['billing']), permissions: new Set(['invoices:read']) },
+  grants: { modules: new Set(registry.modules), permissions: registry.permissionsFor('viewer') },
 };
 const denied = await commandBus.send(new SendInvoiceCommand({ invoiceId: invoice.id }), reader);
 console.log(
-  'reader sending:',
+  'viewer sending:',
   denied.isErr() ? `denied (${denied._unsafeUnwrapErr().code})` : 'BUG',
 );
+console.log(`  viewer guidance:  ${denied._unsafeUnwrapErr().agentGuidance}`);
+
+// …while support staff (entitlements:read) get the ask-an-admin version:
+const support: typeof ctx = {
+  ...ctx,
+  grants: { modules: new Set(registry.modules), permissions: registry.permissionsFor('support') },
+};
+const supportDenied = await commandBus.send(
+  new SendInvoiceCommand({ invoiceId: invoice.id }),
+  support,
+);
+console.log(`  support guidance: ${supportDenied._unsafeUnwrapErr().agentGuidance}`);
 
 // the agent inventory, grants-filtered, glossaries included
 const tools = agentTools({ catalog, commandBus, queryBus }, ctx);
