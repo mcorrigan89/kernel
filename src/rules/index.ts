@@ -49,6 +49,17 @@ export {
   type TypedRule,
 } from './facts.js';
 export {
+  memoryRuleRepository,
+  RuleNotFound,
+  ruleRecordDTO,
+  rulesModule,
+  RuleValidationFailed,
+  type RuleRecord,
+  type RuleRepository,
+  type RulesModuleOptions,
+  type TriggerRef,
+} from './rules-module.js';
+export {
   AutomationEngine,
   ruleActions,
   type ActionOutcome,

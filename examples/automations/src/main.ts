@@ -32,14 +32,17 @@ import '@mcorrigan89/kernel/actors';
 import {
   AutomationEngine,
   defineFacts,
+  memoryRuleRepository,
   ruleActions,
   rulesFrom,
+  rulesModule,
   type EvaluationRecord,
 } from '@mcorrigan89/kernel/rules';
 
 // ── 1. Identity + kit + a minimal in-memory event log ───────────────────────
 const identity = z.object({ tenantId: z.string(), byUserId: z.string() });
-const { command } = createMessageKit(identity);
+const kit = createMessageKit(identity); // the packaged rulesModule takes the kit itself
+const { command } = kit;
 
 class Tx {
   private staged: (() => void)[] = [];
@@ -155,11 +158,11 @@ const invoiceFacts = defineFacts({
   'event.invoiceId': { type: 'string', label: 'Invoice id', description: 'The overdue invoice' },
 });
 
-// One rule, thresholded: remind only when the overdue amount is big enough.
-const rules = rulesFrom(invoiceFacts, [
+// Source 1 — HARDCODED policy: typed against the registry, reviewed in PRs.
+const policyRules = rulesFrom(invoiceFacts, [
   {
     id: 'rule-remind-large',
-    name: 'remind on large overdue invoices',
+    name: 'policy: remind on large overdue invoices',
     definition: {
       conditions: { all: [{ fact: 'event.totalCents', op: '>', value: 500_00 }] },
       actions: [{ command: 'invoices.send_reminder', input: { note: 'friendly nudge' } }],
@@ -167,17 +170,36 @@ const rules = rulesFrom(invoiceFacts, [
   },
 ]);
 
+// Source 2 — MANAGED rules: the packaged rulesModule mints rules.list/get/
+// create/update/set_status/builder_options/dry_run through THIS app's kit.
+// The same registry that types the hardcoded rules feeds builder_options —
+// one definition, and the agent's authoring vocabulary derives from it too.
+const repository = memoryRuleRepository();
+const managed = rulesModule({
+  kit,
+  repository,
+  catalog,
+  facts: invoiceFacts,
+  triggers: [InvoiceOverdueEvent], // the CLASS, not a string — typo-proof, rename-proof
+});
+
 const grants = {
-  modules: new Set(['billing']),
-  permissions: new Set(['invoices:read', 'invoices:write']),
+  modules: new Set(['billing', 'automations']),
+  permissions: new Set(['invoices:read', 'invoices:write', 'rules:read', 'rules:write']),
 };
 const evaluations: EvaluationRecord[] = [];
 
 const engine = new AutomationEngine({
   commandBus,
   catalog,
-  // YOUR persistence + scoping — here: every stored rule whose trigger matches
-  store: { async rulesFor(event) { return rules.filter(() => event.eventType === 'invoices.overdue'); } },
+  // THE MERGE: hardcoded policy + runtime-managed rules, one store — the
+  // engine can't tell the sources apart, which is the point
+  store: {
+    async rulesFor(event) {
+      if (event.eventType !== 'invoices.overdue') return [];
+      return [...policyRules, ...(await repository.rulesFor(event))];
+    },
+  },
   // YOUR fact vocabulary — here: just the event payload as event.*
   facts: {
     async resolve(_ctx, event) {
@@ -190,9 +212,17 @@ const engine = new AutomationEngine({
   onEvaluation: (record) => void evaluations.push(record),
   // "act on the thing the event is about": the trigger supplies the subject
   inputFromEvent: (event) => ({ invoiceId: event.data['invoiceId'] }),
+  // the fire-once tripwire completes THROUGH the packaged command — the
+  // disable lands in the event log as a rule-actor consequence
+  onFiredOnce: async (rule, ruleCtx) => {
+    await commandBus.send(
+      new managed.messages.SetRuleStatusCommand({ ruleId: rule.id, status: 'disabled' }),
+      ruleCtx,
+    );
+  },
 });
 
-composeModules({ commandBus, queryBus, eventBus }, { engine }, [billingModule]);
+composeModules({ commandBus, queryBus, eventBus }, { engine }, [billingModule, managed.module]);
 
 // ── 5. Scenario ─────────────────────────────────────────────────────────────
 const ctx = callerContext({
@@ -206,10 +236,37 @@ console.log('rule-actionable commands:', ruleActions(catalog).map((entry) => ent
 
 const big = '00000000-0000-4000-8000-00000000b16e';
 const small = '00000000-0000-4000-8000-000000005a11';
-console.log('\nmarking BIG invoice overdue ($900):');
+console.log('\nmarking BIG invoice overdue ($900) — policy rule fires:');
 await commandBus.send(new MarkOverdueCommand({ invoiceId: big, totalCents: 900_00 }), ctx);
-console.log('marking SMALL invoice overdue ($3):');
+console.log('marking SMALL invoice overdue ($3) — no match:');
 await commandBus.send(new MarkOverdueCommand({ invoiceId: small, totalCents: 3_00 }), ctx);
+
+// a rule created AT RUNTIME through the packaged command — the way a UI or
+// an agent would author one. Fire-once: it disables itself after matching.
+const escalation = (
+  await commandBus.send(
+    new managed.messages.CreateRuleCommand({
+      name: 'managed: one-time escalation',
+      trigger: 'invoices.overdue',
+      once: true,
+      definition: {
+        conditions: { all: [{ fact: 'event.totalCents', op: '>', value: 100_00 }] },
+        actions: [{ command: 'invoices.send_reminder', input: { note: 'ESCALATION' } }],
+      },
+    }),
+    ctx,
+  )
+)._unsafeUnwrap();
+console.log(`\ncreated at runtime: "${escalation.name}" (fire-once)`);
+
+console.log('marking BIG invoice overdue again — BOTH sources fire, tripwire trips:');
+await commandBus.send(new MarkOverdueCommand({ invoiceId: big, totalCents: 900_00 }), ctx);
+console.log('marking BIG invoice overdue once more — the fire-once rule is gone:');
+await commandBus.send(new MarkOverdueCommand({ invoiceId: big, totalCents: 900_00 }), ctx);
+console.log(
+  'managed rule status:',
+  (await queryBus.send(new managed.messages.GetRuleQuery({ ruleId: escalation.id }), ctx))._unsafeUnwrap().status,
+);
 
 // ── 6. The receipts: every verdict with its working, then the causal chain ──
 console.log('\nevaluations (rule · matched · working):');

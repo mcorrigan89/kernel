@@ -101,9 +101,11 @@ Three runnable single-file apps, each `pnpm --filter <name> start`:
   and the audit surface installed as a packaged domain (its finale asks
   `audit.explain` "why did the receipt happen?" — through the bus).
 - [`examples/automations`](./examples/automations/src/main.ts) — rules WITH
-  the kernel: a declarative rule reacts to an event and dispatches a
-  cataloged command through the full onion — the log shows the rule actor at
-  hop 1 with causation, and every evaluation prints with its working.
+  the kernel, from BOTH sources: hardcoded typed policy and a rule created
+  at runtime through the packaged `rulesModule`, merged in one store the
+  engine can't tell apart. The fire-once rule self-disables through
+  `rules.set_status`, the log shows rule actors at hop 1 with causation,
+  and every evaluation prints with its working.
 - [`examples/rules-only`](./examples/rules-only/src/main.ts) — the PURE
   rules layer standing alone: authoring validation, dry-run verdicts with
   explanation trails, fail-closed semantics. No buses — the same zod-only
@@ -534,6 +536,32 @@ facts>` annotation), while stored/LLM-authored rules are documents gated by
 `factDescriptors(facts)` renders the same registry for builder dropdowns and
 agent prompts. The engine can't tell the sources apart — a RuleStore can
 serve a `const` array, a database, or both merged.
+
+**Rule management ships as a packaged domain too.** `rulesModule` (the
+second consumer of the audit factory pattern) mints seven messages through
+YOUR kit: `rules.list`/`rules.get` (the inventory — an agent reads the
+actual rule documents), `rules.create`/`rules.update`/`rules.set_status`
+(authoring, gated by `ruleSchema` AND the enforced vocabulary — an unknown
+trigger or an out-of-vocabulary action is a named, correctable validation
+error), `rules.builder_options` (facts + actions + triggers in one call —
+what an agent consults before authoring), and `rules.dry_run` (the pure
+evaluator over supplied facts: "would this match?" with the full trail,
+nothing saved). Every one is agent-exposed and every one is `ruleAction:
+false` — rules never author rules, by construction:
+
+```ts
+import { rulesModule } from '@mcorrigan89/kernel/rules';
+
+const rules = rulesModule({
+  kit, catalog,
+  repository: yourRuleRepository,        // the writable seam (memoryRuleRepository in tests)
+  facts: invoiceFacts,                   // → builder_options
+  triggers: [InvoiceOverdueEvent],       // event CLASSES — typo-proof; enforced at create/update
+});
+composeModules(buses, deps, [...yourModules, rules.module]);
+// engine wiring: onFiredOnce dispatches rules.set_status — the fire-once
+// tripwire completes as an audited command like every other consequence
+```
 
 The BAG side is typed too: `FactsOf<typeof facts>` makes a hand-written
 fact bag (dry-run fixtures, tests) total — every fact present, `null` for

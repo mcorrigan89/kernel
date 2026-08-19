@@ -264,6 +264,11 @@ not remove them.
   unknowable at authoring time with `agent: { expose: true, ruleAction:
   false }`. Never dispatch from a rule outside the engine; never raise the
   hop cap to "fix" a stopped chain — the chain stopping IS the protection.
+  If the app wires `rulesModule`, manage rules ONLY through its messages
+  (`rules.create`/`rules.update`/`rules.set_status` — never write the rule
+  store directly), consult `rules.builder_options` before authoring, and
+  `rules.dry_run` a draft when correctness matters. The factory is called
+  once, in the composition root, like `auditModule`.
   HARDCODED rules must be authored via `rulesFrom(facts, [...])` against the
   app's `defineFacts` registry — never as a bare `RuleLike[]` literal, whose
   `definition: unknown` typechecks anything including typo'd facts and
