@@ -4,6 +4,7 @@ import { err, ok } from 'neverthrow';
 import { z } from 'zod';
 import {
   Catalog,
+  EventSummarizerRegistry,
   CommandBus,
   composeModules,
   createMessageKit,
@@ -158,5 +159,23 @@ describe('defineModule / composeModules', () => {
       }));
     });
     expect(true).toBe(true);
+  });
+});
+
+describe('m.summaries — event descriptions for audit surfaces', () => {
+  const summariesModule = defineModule<Deps>('described', (m) => {
+    m.summaries({ 'math.happened': (payload) => `n became ${payload['n']}` });
+  });
+
+  it('registers into a composed registry', () => {
+    const t = setup();
+    const summaries = new EventSummarizerRegistry();
+    composeModules({ ...t.buses, summaries }, t.deps, [summariesModule]);
+    expect(summaries.describe('math.happened', { n: 7 })).toBe('n became 7');
+  });
+
+  it('is silently dropped when no registry is composed — modules stay portable', () => {
+    const t = setup();
+    expect(() => composeModules(t.buses, t.deps, [summariesModule])).not.toThrow();
   });
 });

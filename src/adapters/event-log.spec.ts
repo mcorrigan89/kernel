@@ -66,3 +66,24 @@ describe('pgEventLogWriter', () => {
     );
   });
 });
+
+describe('transient exclusion — the structural guarantee', () => {
+  it('a secret in event.transient can never reach the SQL parameters', async () => {
+    class Registered extends defineEvent<{ userId: string }, { rawToken: string }>(
+      'users.registered',
+    ) {}
+    const calls: unknown[][] = [];
+    const writer = pgEventLogWriter();
+    await writer.write(
+      [
+        {
+          event: new Registered({ userId: 'u1' }, { rawToken: 'SECRET-TOKEN' }),
+          meta: { actor: { type: 'user', userId: 'u1' }, hop: 0 },
+        },
+      ],
+      { query: async (_sql: string, params: unknown[] = []) => void calls.push(params) },
+    );
+    expect(JSON.stringify(calls)).not.toContain('SECRET-TOKEN'); // writes data, and only data
+    expect(JSON.stringify(calls)).toContain('u1');
+  });
+});

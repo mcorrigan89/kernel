@@ -16,6 +16,12 @@ export interface DomainEventLike {
   readonly eventType: string;
   readonly occurredAt: Date;
   readonly data: Record<string, unknown>;
+  /** Subscriber-only side channel — NEVER persisted. Log writers and event
+   *  stores write `data` and nothing else, so a secret placed here (a raw
+   *  token, an email body) STRUCTURALLY cannot enter the audit trail, and a
+   *  replayed/redelivered event never has it (subscribers must treat it as
+   *  best-effort: present on live delivery, absent on redelivery). */
+  readonly transient?: Record<string, unknown> | undefined;
 }
 
 export interface EventClass<TEvent extends DomainEventLike = DomainEventLike> {
@@ -35,6 +41,16 @@ export interface EventClass<TEvent extends DomainEventLike = DomainEventLike> {
  *   // surface that wants to render it:
  *   class InvoiceSent extends defineEvent('invoices.sent', invoiceSentPayload) {}
  *
+ * Both forms accept an optional second constructor argument, `transient` —
+ * subscriber-only data that never persists (see DomainEventLike.transient).
+ * The typed form types it (second generic); the schema form leaves it loose:
+ *
+ *   class UserRegistered extends defineEvent<
+ *     { userId: string },              // persisted — the audit trail
+ *     { verificationToken: string }    // transient — the email subscriber's input
+ *   >('users.registered') {}
+ *   entity.raise(new UserRegistered({ userId }, { verificationToken }));
+ *
  * The schema form also preserves the eventType STRING LITERAL in the types
  * (`eventType: 'invoices.sent'`, not `string`) — which is what lets a
  * discriminated union of events narrow in a switch or ts-pattern match.
@@ -44,18 +60,31 @@ export interface EventClass<TEvent extends DomainEventLike = DomainEventLike> {
  * aggregates should prefer the schema form anyway: their payloads are
  * long-lived storage, and the schema is what validates them on replay.
  */
-export function defineEvent<TData extends Record<string, unknown>>(
+export function defineEvent<
+  TData extends Record<string, unknown>,
+  TTransient extends Record<string, unknown> = never,
+>(
   eventType: string,
-): { readonly eventType: string; new (data: TData): DomainEventLike & { data: TData } };
+): {
+  readonly eventType: string;
+  new (
+    data: TData,
+    transient?: TTransient,
+  ): DomainEventLike & { data: TData; transient?: TTransient | undefined };
+};
 export function defineEvent<TSchema extends z.ZodType, TType extends string = string>(
   eventType: TType,
   schema: TSchema,
 ): {
   readonly eventType: TType;
   readonly payloadSchema: TSchema;
-  new (data: z.output<TSchema>): DomainEventLike & {
+  new (
+    data: z.output<TSchema>,
+    transient?: Record<string, unknown>,
+  ): DomainEventLike & {
     readonly eventType: TType;
     data: z.output<TSchema>;
+    transient?: Record<string, unknown> | undefined;
   };
 };
 export function defineEvent(eventType: string, schema?: z.ZodType) {
@@ -65,8 +94,10 @@ export function defineEvent(eventType: string, schema?: z.ZodType) {
     readonly eventType = eventType;
     readonly occurredAt = new Date();
     readonly data: Record<string, unknown>;
-    constructor(data: Record<string, unknown>) {
+    readonly transient?: Record<string, unknown> | undefined;
+    constructor(data: Record<string, unknown>, transient?: Record<string, unknown>) {
       this.data = schema ? (schema.parse(data) as Record<string, unknown>) : data;
+      this.transient = transient;
     }
   };
 }

@@ -40,12 +40,17 @@ A `Catalog` holds every operation's metadata (name, schemas, permission).
 4. **Never call the DB for domain state outside a repository**, and inside
    repositories always get the client via `txStorage.getClient(root)` — that
    is what joins the ambient transaction.
-5. **Entities raise events; handlers publish them.** Call domain methods,
+5. **Secrets go in `event.transient`, never `event.data`.** `data` is the
+   audit trail, persisted forever; `transient` reaches live subscribers only
+   and is structurally excluded from log writers (and absent on redelivery —
+   subscribers treat it as best-effort). A raw token or email body in `data`
+   is a security bug.
+6. **Entities raise events; handlers publish them.** Call domain methods,
    then `eventBus.publish(entity.publishEvents())` inside the handler.
    Never publish inside entity code; never skip publishing after a mutation.
-6. **`register` each new message exactly once** in the app's composition/
+7. **`register` each new message exactly once** in the app's composition/
    module wiring. Duplicates throw at startup — that's intended.
-7. **Registration is an explicit CALL, never a module side effect.** Each
+8. **Registration is an explicit CALL, never a module side effect.** Each
    domain exports one `defineModule<Deps>('name', (m) => { m.command(...);
 m.query(...); m.on(Event, 'subscriber-name', ...); })` value; the
    composition root calls `composeModules(buses, deps, [modules])` before
@@ -53,19 +58,19 @@ m.query(...); m.on(Event, 'subscriber-name', ...); })` value; the
    register in module-evaluation order — reorder an import and you get "No
    handler registered" at runtime. Never register directly on a bus from a
    domain file.
-8. **CallerContexts are built per request, never shared.** A module-level
+9. **CallerContexts are built per request, never shared.** A module-level
    `export const ctx` means every caller acts as the same user with the same
    grants and one requestId forever. Transports own a `makeCallerContext(...)`
    builder that resolves identity/grants and delegates to the kernel's
    `callerContext(...)` (hop 0, fresh requestId); reactive code uses
    `reactionContext(...)` (hop+1, causation). Never hand-write the literal.
-9. **Declare the actor vocabulary via the preset import or the /registry
-   subpath — never a root augmentation.** Either
-   `import '@mcorrigan89/kernel/actors'` once, anywhere in the build graph,
-   or `declare module '@mcorrigan89/kernel/registry' { interface
+10. **Declare the actor vocabulary via the preset import or the /registry
+    subpath — never a root augmentation.** Either
+    `import '@mcorrigan89/kernel/actors'` once, anywhere in the build graph,
+    or `declare module '@mcorrigan89/kernel/registry' { interface
 ActorRegistry {...} }` for a custom vocabulary. `declare module
 '@mcorrigan89/kernel' { ... }` **does not work** — see the actor entry
-   under "Errors you may hit".
+    under "Errors you may hit".
 
 ## Idioms — copy these shapes
 
@@ -341,7 +346,7 @@ false }`. Never dispatch from a rule outside the engine; never raise the
 - Event persistence: `EventLogWriter` (shipped: `pgEventLogWriter`; ORM
   writers are ~15 lines of app code).
 - Actor vocabulary: `import '@mcorrigan89/kernel/actors'` (additive,
-  compile-time only). Not augmentable from app code — see rule 9.
+  compile-time only). Not augmentable from app code — see rule 10.
 - Middleware: implement `IBusMiddleware`; order in `use()` is outermost-first.
 
 ## Smaller helpers worth knowing before you write your own

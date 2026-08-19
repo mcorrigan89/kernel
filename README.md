@@ -379,6 +379,13 @@ The resulting rows read as a causal tree: the original event at hop 0 with no
 causation, every consequence pointing at the row that triggered it. Cap `hop`
 in your reactive engines and chains terminate structurally.
 
+Events also carry an optional **transient** side channel —
+`defineEvent<Data, Transient>` — for subscriber-only values that must never
+persist: a raw verification token the email subscriber needs, a request body
+too sensitive to log. Log writers and event stores write `data` and nothing
+else, so a secret in `transient` STRUCTURALLY cannot enter the audit trail —
+and is absent on redelivery/replay, so subscribers treat it as best-effort.
+
 ## What the kernel guarantees
 
 - **Wire validation before anything** — malformed payloads return
@@ -493,6 +500,12 @@ const audit = auditModule({
 composeModules(buses, deps, [...yourModules, audit.module]);
 // transports dispatch audit.messages.AuditListQuery like any app message
 ```
+
+Entries carry a one-line human `summary`, fed by an
+`EventSummarizerRegistry`: each domain registers descriptions for its OWN
+events (`m.summaries({ 'invoices.sent': (d) => \`Invoice ${d.invoiceId} sent\` })`in its module), compose the registry alongside the buses, and pass it to`auditModule({ summarizer })`. Summarizers see `data`only — never`transient`— and NEVER throw: a stale one degrades a single row to its
+event name, because the audit trail matters most exactly when something is
+wrong. Without a registry,`summary` falls back to the event type.
 
 Because the queries land in YOUR catalog, the installed domain appears in
 every derived surface automatically — agent tools (the .describe()s above
@@ -633,6 +646,12 @@ that forces an entity/DTO to conform with the same three guarantees. Slice
 registries per source (entity facts vs `event.*` facts), spread-merge them
 for the authoring registry: `defineFacts({ ...invoiceFacts, ...eventFacts })`
 keeps all the literals.
+
+Evaluator semantics are pinned by `CONFORMANCE_VECTORS` — exported DATA,
+not inline test expectations, so a second implementation (a browser preview
+build, a database-side evaluator, another language) can be held to exactly
+the same list of decisions. Changing a vector's expectation is a breaking
+change to rule semantics and deserves wire-format-break ceremony.
 
 The layering matters for the browser: `conditions.ts`/`rule.ts` (the AST,
 the evaluator, the rule schemas) import **zod only** — the same evaluator

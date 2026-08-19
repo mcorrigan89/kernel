@@ -17,6 +17,7 @@ export {
   auditListInput,
   auditPageDTO,
   type AuditModuleOptions,
+  type SummaryProvider,
 } from './module.js';
 export {
   AuditEventNotFound,

@@ -72,6 +72,7 @@ export {
 export { pgIdempotencyStore, type PgIdempotencyStoreOptions } from './adapters/idempotency.js';
 export { createTxStorage, type TxStorage, type TxStore } from './middleware/tx-storage.js';
 export { defineEvent, type DomainEventLike, type EventClass } from './events/event.js';
+export { EventSummarizerRegistry, type EventSummarizer } from './events/summarizer.js';
 export {
   InMemoryEventBus,
   type EventLogWriter,

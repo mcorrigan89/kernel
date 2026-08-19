@@ -37,6 +37,9 @@ export const auditEntryDTO = z.object({
     .nullable()
     .describe('The event that caused this one (null = a root cause)'),
   data: z.record(z.string(), z.unknown()).describe('The event payload as logged'),
+  summary: z
+    .string()
+    .describe('One-line human description — from the app’s summarizer registry, or the event type'),
 });
 
 export type AuditEntry = z.output<typeof auditEntryDTO>;

@@ -25,6 +25,7 @@ export {
   type Evaluation,
   type Facts,
 } from './conditions.js';
+export { CONFORMANCE_VECTORS, type ConformanceVector } from './conformance.js';
 export {
   ruleAction,
   ruleDefinition,

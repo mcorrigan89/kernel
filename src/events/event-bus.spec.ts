@@ -86,3 +86,24 @@ describe('InMemoryEventBus — delivery isolation (the documented guarantee)', (
     expect(seen).toEqual(['sibling:a', 'wildcard:invoices.sent', 'wildcard:invoices.other']);
   });
 });
+
+describe('transient event data — the subscriber-only side channel', () => {
+  class Registered extends defineEvent<{ userId: string }, { rawToken: string }>(
+    'users.registered',
+  ) {}
+
+  it('reaches subscribers on live delivery; the log writer persists data only', async () => {
+    const t = setup(undefined);
+    const seen: (string | undefined)[] = [];
+    t.bus.subscribe(Registered, {
+      handle: (event) =>
+        void seen.push((event as InstanceType<typeof Registered>).transient?.rawToken),
+    });
+
+    await t.bus.publish([new Registered({ userId: 'u1' }, { rawToken: 'SECRET' })], META);
+
+    expect(seen).toEqual(['SECRET']); // the email subscriber gets its input...
+    // ...while everything persisted (entry.event.data) omits it structurally
+    expect(t.writes).toHaveLength(1);
+  });
+});

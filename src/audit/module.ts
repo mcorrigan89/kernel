@@ -33,6 +33,12 @@ import {
   type AuditRow,
 } from './reader.js';
 
+/** what auditModule needs of a summarizer — EventSummarizerRegistry
+ *  satisfies it; so does anything with the same describe() */
+export interface SummaryProvider {
+  describe(eventType: string, payload: Record<string, unknown>): string;
+}
+
 export const auditListInput = z.object({
   eventType: z.string().optional().describe("Filter to one event type, e.g. 'invoices.sent'"),
   actorType: z
@@ -75,14 +81,18 @@ export interface AuditModuleOptions {
   permission?: string;
   /** catalog names, overridable for collision avoidance */
   names?: { list?: string; explain?: string };
+  /** one-line event descriptions (typically the app's
+   *  EventSummarizerRegistry, filled by modules via m.summaries). Without
+   *  it, `summary` falls back to the event type. */
+  summarizer?: SummaryProvider;
   /** explain() traversal caps — ancestors is also the cycle backstop */
   maxAncestors?: number;
   maxConsequenceDepth?: number;
   maxConsequences?: number;
 }
 
-function toDTO(row: AuditRow): AuditEntry {
-  return {
+function makeToDTO(summarizer: SummaryProvider | undefined) {
+  return (row: AuditRow): AuditEntry => ({
     id: row.id,
     eventType: row.eventType,
     occurredAt: row.occurredAt.toISOString(),
@@ -90,13 +100,17 @@ function toDTO(row: AuditRow): AuditEntry {
     hop: row.hop,
     causationEventId: row.causationEventId,
     data: row.data,
-  };
+    // summarizers see `data` only — never `transient` — so a description can
+    // never resurface what the audit trail deliberately did not keep
+    summary: summarizer ? summarizer.describe(row.eventType, row.data) : row.eventType,
+  });
 }
 
 export function auditModule<TDeps = unknown>(options: AuditModuleOptions) {
   const { kit, reader } = options;
   const moduleKey = options.module ?? 'audit';
   const permission = options.permission ?? 'audit:read';
+  const toDTO = makeToDTO(options.summarizer);
   const maxAncestors = options.maxAncestors ?? 25;
   const maxDepth = options.maxConsequenceDepth ?? 5;
   const maxConsequences = options.maxConsequences ?? 100;

@@ -24,6 +24,7 @@
 
 import type { CommandBus, IMessageHandler, QueryBus } from './bus.js';
 import type { IEventBus, IEventHandler } from './events/event-bus.js';
+import type { EventSummarizer, EventSummarizerRegistry } from './events/summarizer.js';
 import type { DomainEventLike, EventClass } from './events/event.js';
 import type { MessageClass } from './messages.js';
 
@@ -50,12 +51,19 @@ export interface ModuleWiring<TDeps> {
   ): void;
   /** wildcard subscription (engines that filter themselves) */
   onAll(name: string, factory: (deps: TDeps) => IEventHandler): void;
+  /** one-line human descriptions of THIS domain's events, for audit
+   *  surfaces. Registered iff the composition provides a summarizer
+   *  registry; silently dropped otherwise (presentation data — a module
+   *  must not force apps to care about it). */
+  summaries(map: Record<string, EventSummarizer>): void;
 }
 
 export interface ModuleBuses {
   commandBus: CommandBus;
   queryBus: QueryBus;
   eventBus: IEventBus;
+  /** optional — compose one to collect modules' event summaries (audit) */
+  summaries?: EventSummarizerRegistry | undefined;
 }
 
 export interface KernelModule<TDeps> {
@@ -79,6 +87,7 @@ export function defineModule<TDeps>(
           buses.eventBus.subscribe(event, factory(deps), { name: subscriberName }),
         onAll: (subscriberName, factory) =>
           buses.eventBus.subscribeAll(factory(deps), { name: subscriberName }),
+        summaries: (map) => buses.summaries?.register(map),
       };
       try {
         build(wiring);

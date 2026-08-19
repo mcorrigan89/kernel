@@ -12,6 +12,7 @@ import {
 } from '../index.js';
 import { captureEventBus } from '../testing/index.js';
 import type { IEventBus } from '../events/event-bus.js';
+import { EventSummarizerRegistry } from '../index.js';
 import { auditModule } from './module.js';
 import { AuditEventNotFound, memoryAuditReader, type AuditRow } from './reader.js';
 
@@ -190,5 +191,29 @@ describe('auditModule — the packaged-domain factory', () => {
     expect(() => composeModules(t.buses, {}, [again.module])).toThrow(
       /already registered|duplicate/,
     );
+  });
+});
+
+describe('audit summaries', () => {
+  it('entries carry a summary — from the registry when provided, the event type otherwise', async () => {
+    const bare = setup();
+    bare.reader.rows.push(row({ id: 'e1', data: { invoiceId: 'INV-1' } }));
+    const plain = (
+      await bare.buses.queryBus.send(new bare.audit.messages.AuditListQuery({}), bare.ctx)
+    )._unsafeUnwrap();
+    expect(plain.entries[0]!.summary).toBe('invoices.sent'); // fallback
+
+    const summaries = new EventSummarizerRegistry().register({
+      'invoices.sent': (payload) => `Invoice ${payload['invoiceId']} sent`,
+    });
+    const described = setup({ summarizer: summaries });
+    described.reader.rows.push(row({ id: 'e1', data: { invoiceId: 'INV-1' } }));
+    const page = (
+      await described.buses.queryBus.send(
+        new described.audit.messages.AuditListQuery({}),
+        described.ctx,
+      )
+    )._unsafeUnwrap();
+    expect(page.entries[0]!.summary).toBe('Invoice INV-1 sent');
   });
 });
