@@ -1,7 +1,8 @@
 // A complete @mcorrigan89/kernel consumer in one file: an in-memory invoices
 // app exercising the whole surface — custom actor vocabulary, message kit,
 // entity + events, the middleware onion, transactional event log, a reactive
-// subscriber continuing the causal chain, and the agent tool inventory.
+// subscriber continuing the causal chain, the agent tool inventory, and the
+// audit surface installed as a PACKAGED DOMAIN (three lines — see section 8).
 //
 // Run it:   pnpm --filter example-invoices start   (or: node src/main.ts)
 
@@ -29,6 +30,7 @@ import {
   type TransactionRunner,
 } from '@mcorrigan89/kernel';
 import { agentTools } from '@mcorrigan89/kernel/agent';
+import { auditModule, type AuditLogReader, type AuditRow } from '@mcorrigan89/kernel/audit';
 
 // ── 0. The actor vocabulary — THIS app has users and the system, nothing else.
 // Augment via the /registry subpath (the declaration site); augmenting the
@@ -43,7 +45,8 @@ declare module '@mcorrigan89/kernel/registry' {
 
 // ── 1. Identity + the message kit — declared once for the whole app.
 const identity = z.object({ tenantId: z.string(), byUserId: z.string() });
-const { command, query } = createMessageKit(identity);
+const kit = createMessageKit(identity); // packaged domains take the kit itself
+const { command, query } = kit;
 
 // ── 2. A fake transactional database (in-memory, staged writes).
 // Swap for prismaTransactions/drizzleTransactions/pgTransactions in real apps.
@@ -64,13 +67,8 @@ interface InvoiceRow {
 }
 const db = {
   invoices: new Map<string, InvoiceRow>(),
-  eventLog: [] as {
-    id: string;
-    type: string;
-    actor: string;
-    hop: number;
-    causation: string | null;
-  }[],
+  // AuditRow-shaped on purpose: the audit reader (section 8) reads these
+  eventLog: [] as AuditRow[],
 };
 
 const runner: TransactionRunner<Tx> = {
@@ -89,12 +87,14 @@ const logWriter: EventLogWriter = {
   async write(entries, client) {
     for (const entry of entries) {
       entry.eventLogId = `evt-${++seq}`;
-      const row = {
+      const row: AuditRow = {
         id: entry.eventLogId,
-        type: entry.event.eventType,
-        actor: entry.meta.actor.type,
+        eventType: entry.event.eventType,
+        occurredAt: entry.event.occurredAt,
+        actor: entry.meta.actor,
         hop: entry.meta.hop,
-        causation: entry.meta.causationEventId ?? null,
+        causationEventId: entry.meta.causationEventId ?? null,
+        data: entry.event.data,
       };
       (client as Tx).stage(() => db.eventLog.push(row));
     }
@@ -289,14 +289,38 @@ const billingModule = defineModule<Deps>('billing', (m) => {
   }));
 });
 
-// ── 8. Compose the modules — one call, before anything dispatches.
-const grants = {
-  modules: new Set(['billing']),
-  permissions: new Set(['invoices:read', 'invoices:write']),
+// ── 8. The audit surface — a PACKAGED DOMAIN added to an existing app.
+// The factory mints audit.list/audit.explain through THIS app's kit, so
+// identity injection, entitlements, and catalog registration come out
+// native. The reader is ours (~10 lines over the same in-memory log); real
+// apps use pgAuditReader with tenancy scopes.
+const auditReader: AuditLogReader = {
+  async list(args) {
+    return db.eventLog
+      .filter((row) => (args.eventType ? row.eventType === args.eventType : true))
+      .toSorted((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime() || b.id.localeCompare(a.id))
+      .slice(0, args.limit);
+  },
+  async byId(id) {
+    return db.eventLog.find((row) => row.id === id);
+  },
+  async causedBy(id) {
+    return db.eventLog.filter((row) => row.causationEventId === id);
+  },
 };
-composeModules({ commandBus, queryBus, eventBus }, { commandBus, grants }, [billingModule]);
+const audit = auditModule({ kit, reader: auditReader });
 
-// ── 9. Run a scenario.
+// ── 9. Compose the modules — one call, before anything dispatches.
+const grants = {
+  modules: new Set(['billing', 'audit']),
+  permissions: new Set(['invoices:read', 'invoices:write', 'audit:read']),
+};
+composeModules({ commandBus, queryBus, eventBus }, { commandBus, grants }, [
+  billingModule,
+  audit.module,
+]);
+
+// ── 10. Run a scenario.
 // callerContext pins hop 0 and mints the requestId — a real transport wraps
 // this in its own makeCallerContext that resolves the session first
 const ctx = callerContext({
@@ -332,10 +356,21 @@ console.log(
   tools.map((tool) => tool.name),
 );
 
-// the event log — the causal chain, readable
-console.log('\nevent log (actor · hop · causation):');
-for (const row of db.eventLog) {
+// the causal chain — through the PACKAGED audit domain, not a hand-rolled
+// loop: permission-checked, agent-exposed, same queries a UI would call
+const page = (await queryBus.send(new audit.messages.AuditListQuery({}), ctx))._unsafeUnwrap();
+console.log('\naudit.list (actor · hop · causation):');
+for (const entry of page.entries.toReversed()) {
   console.log(
-    `  ${row.id}  ${row.type.padEnd(24)} ${row.actor.padEnd(7)} hop=${row.hop}  ${row.causation ? '← ' + row.causation : ''}`,
+    `  ${entry.id}  ${entry.eventType.padEnd(24)} ${String(entry.actor['type']).padEnd(7)} hop=${entry.hop}  ${entry.causationEventId ? '← ' + entry.causationEventId : ''}`,
   );
 }
+
+// "why did the receipt happen?" — the explain walker answers with receipts
+const receipt = page.entries.find((entry) => entry.eventType === 'invoices.receipt_issued')!;
+const explained = (
+  await queryBus.send(new audit.messages.AuditExplainQuery({ eventId: receipt.id }), ctx)
+)._unsafeUnwrap();
+console.log(
+  `\naudit.explain(${receipt.id}): caused by [${explained.causes.map((entry) => entry.eventType).join(' ← ')}]`,
+);

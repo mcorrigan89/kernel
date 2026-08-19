@@ -117,7 +117,10 @@ export interface DefinedMessage<
   readonly permission?: string | undefined;
   readonly agent?: AgentExposure | undefined;
   readonly identitySchema: z.ZodType;
-  new (input: z.output<TInput>): MessageInstance<TKind, TInput, TOutput, TIdentity>;
+  /** constructed from WIRE input (z.input): defaulted/coerced fields are
+   *  optional here — the bus's dispatch-time parse applies them. payload is
+   *  the parsed z.output side, so handlers see defaults filled in. */
+  new (input: z.input<TInput>): MessageInstance<TKind, TInput, TOutput, TIdentity>;
 }
 
 export interface MessageKit<TIdentity> {

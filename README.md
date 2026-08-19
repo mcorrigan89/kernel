@@ -97,7 +97,9 @@ Three runnable single-file apps, each `pnpm --filter <name> start`:
 
 - [`examples/invoices`](./examples/invoices/src/main.ts) — the whole core
   architecture: custom actor vocabulary, entity + events, the onion,
-  transactional event log, a reactive subscriber, the agent tool inventory.
+  transactional event log, a reactive subscriber, the agent tool inventory,
+  and the audit surface installed as a packaged domain (its finale asks
+  `audit.explain` "why did the receipt happen?" — through the bus).
 - [`examples/automations`](./examples/automations/src/main.ts) — rules WITH
   the kernel: a declarative rule reacts to an event and dispatches a
   cataloged command through the full onion — the log shows the rule actor at
@@ -430,6 +432,41 @@ Importing `/agent` augments the ActorRegistry with the `agent` actor — the
 vocabulary arrives exactly when the code that needs it does. Failures reach
 the model as `{code, kind, user_message, guidance, retryable}`; unexpected
 crashes are sanitized (full detail to your logger, never into model context).
+
+## The audit surface: a packaged domain
+
+`@mcorrigan89/kernel/audit` ships two queries over the event log —
+`audit.list` (pageable activity, newest first, filterable by event type and
+actor kind) and `audit.explain` (the causal chain UP to the root action and
+the consequence tree DOWN, cycle-guarded and capped) — as the kernel's first
+**packaged domain**: a module factory, because messages must be minted by
+the APP's kit (identity injection is the security model, and it only works
+with one kit per app):
+
+```ts
+import { auditModule, pgAuditReader } from '@mcorrigan89/kernel/audit';
+
+const audit = auditModule({
+  kit,                                       // YOUR message kit
+  reader: pgAuditReader({
+    client: pool,
+    scopes: [{ column: 'organization_id', payloadKey: 'organizationId' }], // tenancy
+  }),
+  // module: 'audit', permission: 'audit:read', names: {...} — all overridable
+});
+composeModules(buses, deps, [...yourModules, audit.module]);
+// transports dispatch audit.messages.AuditListQuery like any app message
+```
+
+Because the queries land in YOUR catalog, the installed domain appears in
+every derived surface automatically — agent tools (the .describe()s above
+become the glossary: an agent can answer "what happened?" and "why did this
+happen?" with receipts), MCP, entitlement-gated routes. Tenancy stays
+app-interpreted: the reader receives each dispatch's full payload (wire
+input + bus-injected identity, unforgeable) and your scopes config maps
+identity fields onto columns. The package owns the DTOs deliberately — an
+audit entry's shape IS the kernel's log schema. Call the factory once per
+app; a second call trips the duplicate-registration throw at startup.
 
 ## The rules surface: governed automations
 

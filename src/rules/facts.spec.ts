@@ -86,8 +86,18 @@ describe('defineFacts — the compile-time layer', () => {
     factsFrom(orderFacts, (o: Order) => ({ 'order.total_cents': o.totalCents, 'order.shipping': null, 'order.tags': o.tags }));
     // @ts-expect-error — string into a numeric fact
     factsFrom(orderFacts, (o: Order) => ({ 'order.total_cents': String(o.totalCents), 'order.shipping': null, 'order.rush': o.rush, 'order.tags': o.tags }));
-    // @ts-expect-error — unregistered fact name
-    factsFrom(orderFacts, (o: Order) => ({ 'order.total_cents': o.totalCents, 'order.shipping': null, 'order.rush': o.rush, 'order.tags': o.tags, 'order.color': 'red' }));
+    // unregistered keys: excess-property checking fires on direct annotation
+    // (through factsFrom's generic return inference it does not — annotate
+    // hand-built bags with FactsOf to get this check)
+    const bag: FactsOf<typeof orderFacts> = {
+      'order.total_cents': 1,
+      'order.shipping': null,
+      'order.rush': true,
+      'order.tags': [],
+      // @ts-expect-error — 'order.color' is not a registered fact
+      'order.color': 'red',
+    };
+    void bag;
   });
 
   it('FactsOf types a hand-written bag (dry-run occurrences) the same way', () => {

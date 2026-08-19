@@ -251,6 +251,13 @@ not remove them.
 - **`Err(kernel.module_not_enabled)` / `Err(kernel.permission_denied)`** →
   the caller's `grants` lack the message's `module`/`permission`. This is
   entitlement working; do not weaken metadata to make a call pass.
+- **Audit** (only if the app wires `@mcorrigan89/kernel/audit`): the
+  `audit.list`/`audit.explain` queries come from the `auditModule` factory —
+  never define competing audit messages; extend via the factory's options
+  (names/module/permission) or the reader. The factory is called ONCE, in
+  the composition root. Packaged domains in general: a package ships a
+  factory taking the app's kit; messages are minted at composition time so
+  identity injection and the catalog work natively.
 - **Automations** (only if the app wires `@mcorrigan89/kernel/rules`):
   rules are data (`ruleSchema`), actions must be cataloged commands in the
   `ruleActions(catalog)` vocabulary — mark commands whose inputs are
