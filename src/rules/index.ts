@@ -28,6 +28,7 @@ export {
 export {
   ruleAction,
   ruleDefinition,
+  ruleRefs,
   ruleSchema,
   type FactDescriptor,
   type RuleAction,

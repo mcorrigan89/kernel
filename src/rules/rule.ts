@@ -79,6 +79,23 @@ export interface RuleLike {
   once?: boolean | undefined;
 }
 
+/** What a rule REFERENCES — the extraction primitive every storage scheme
+ *  builds on. The execution source of truth stays the atomic document (one
+ *  schema validates authoring, fire time, and dry-run — see RuleLike), but
+ *  relational questions ("which rules read fact X?", "which rules dispatch
+ *  command Y?") want indexes. This function is the one AST walk they all
+ *  need: a repository maintains ref tables from it in the same transaction
+ *  as the document write; a search index feeds from it; hardcoded-rule
+ *  tooling maps over it. Deduplicated, order-preserving. */
+export function ruleRefs(definition: RuleDefinition): { facts: string[]; commands: string[] } {
+  const facts = new Set<string>();
+  for (const condition of definition.conditions.all ?? []) facts.add(condition.fact);
+  for (const condition of definition.conditions.any ?? []) facts.add(condition.fact);
+  const commands = new Set<string>();
+  for (const action of definition.actions) commands.add(action.command);
+  return { facts: [...facts], commands: [...commands] };
+}
+
 /** Fact vocabulary metadata for builder UIs and agent authoring — the names
  *  rules may reference, described for humans and models. The kernel carries
  *  the SHAPE only; the vocabulary itself is app domain knowledge (which

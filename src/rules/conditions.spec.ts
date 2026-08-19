@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { evaluate, type Conditions } from './conditions.js';
+import { ruleRefs } from './rule.js';
 
 const cond = (fact: string, op: string, value: unknown) =>
   ({ fact, op, value }) as Conditions['all'] extends (infer T)[] | undefined ? T : never;
@@ -73,5 +74,29 @@ describe('evaluate — fail-closed and composition', () => {
     expect(result.matched).toBe(true);
     expect(result.checks).toHaveLength(2); // dry-run explanations need the full working
     expect(result.checks.map((c) => c.passed)).toEqual([true, false]);
+  });
+});
+
+describe('ruleRefs — the extraction primitive for indexes', () => {
+  it('extracts deduplicated facts (across all+any) and commands', () => {
+    const refs = ruleRefs({
+      conditions: {
+        all: [
+          { fact: 'order.total_cents', op: '>', value: 1 },
+          { fact: 'order.status', op: '==', value: 'open' },
+        ],
+        any: [
+          { fact: 'order.total_cents', op: '<', value: 9 }, // duplicate fact
+          { fact: 'order.rush', op: '==', value: true },
+        ],
+      },
+      actions: [
+        { command: 'orders.flag', input: {} },
+        { command: 'orders.notify', input: {} },
+        { command: 'orders.flag', input: { again: true } }, // duplicate command
+      ],
+    });
+    expect(refs.facts).toEqual(['order.total_cents', 'order.status', 'order.rush']);
+    expect(refs.commands).toEqual(['orders.flag', 'orders.notify']);
   });
 });

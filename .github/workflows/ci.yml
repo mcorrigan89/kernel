@@ -35,7 +35,9 @@ jobs:
         run: pnpm format:check
 
       - name: Typecheck (package + examples)
-        run: pnpm -r check-types
+        # pnpm -r EXCLUDES the workspace root by default — the root check-types
+        # call is not redundant, it is the package itself
+        run: pnpm check-types && pnpm -r check-types
 
       - name: Test
         run: pnpm test

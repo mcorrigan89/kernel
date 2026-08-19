@@ -614,6 +614,17 @@ composeModules(buses, deps, [...yourModules, rules.module]);
 // tripwire completes as an audited command like every other consequence
 ```
 
+**Storage stays yours — both directions.** The persisted source of truth
+is the atomic rule DOCUMENT (any store that holds text qualifies — jsonb,
+a TEXT column, a file), because one schema validating authoring, fire time,
+and dry-run is the safety model. When you also want relational
+queryability — "which rules read this fact?", "which rules dispatch this
+command?" — maintain derived index tables (`rule_fact_refs(rule_id, fact)`,
+`rule_action_refs(rule_id, command)`) in the same transaction as the
+document write, fed by `ruleRefs(definition)`: the pure extraction walk
+every indexing scheme shares. The indexes are disposable derived data;
+the document never tears.
+
 The BAG side is typed too: `FactsOf<typeof facts>` makes a hand-written
 fact bag (dry-run fixtures, tests) total — every fact present, `null` for
 "could not resolve" (never omitted; the evaluator fails closed on it), and

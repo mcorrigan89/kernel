@@ -271,6 +271,13 @@ not remove them.
   unknowable at authoring time with `agent: { expose: true, ruleAction:
 false }`. Never dispatch from a rule outside the engine; never raise the
   hop cap to "fix" a stopped chain — the chain stopping IS the protection.
+  Rules PERSIST as atomic documents (the definition is one value — jsonb,
+  TEXT, a file; any store works): never normalize the definition into rows
+  on the execution path — fire time must parse the document a UI/agent
+  authored, not something reassembled from a join. For relational questions
+  ("which rules read fact X / dispatch command Y?") maintain derived ref
+  tables fed by `ruleRefs(definition)` in the same transaction as the
+  document write; they are disposable index data, never truth.
   If the app wires `rulesModule`, manage rules ONLY through its messages
   (`rules.create`/`rules.update`/`rules.set_status` — never write the rule
   store directly), consult `rules.builder_options` before authoring, and
@@ -346,6 +353,9 @@ false }`. Never dispatch from a rule outside the engine; never raise the
   pagination cursors. Don't hand-roll offset paging.
 - `visibleEntries(catalog, ctx)` — the grants-filtered catalog slice both the
   agent and MCP surfaces are built from.
+- `ruleRefs(definition)` — the facts and commands a rule references,
+  deduplicated. The extraction walk behind any rule index — never re-walk
+  the conditions AST by hand.
 
 When editing a codebase built on this kernel, mirror its existing domain layout
 before inventing one — the catalog (`catalog.list()`) is the authoritative

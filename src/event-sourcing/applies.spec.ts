@@ -83,9 +83,9 @@ describe('applies — typed dispatch', () => {
   it('eventType literals survive the schema form (union/ts-pattern enabler)', () => {
     const eventType: 'accounts.deposited' = new DepositedEvent({ cents: 1 }).eventType;
     expect(eventType).toBe('accounts.deposited');
-    // @ts-expect-error — cents is a number, not a string: payload types flow into the applier
     applies((on) =>
       on(DepositedEvent, (data) => {
+        // @ts-expect-error — cents is a number, not a string: payload types flow into the applier
         const s: string = data.cents;
         void s;
       }),

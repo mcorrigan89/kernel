@@ -89,9 +89,9 @@ describe('defineProjection', () => {
         on(InvoicePaidEvent, () => {});
       }),
     ).toThrow(/duplicate handler for 'invoices.paid'/);
-    // @ts-expect-error — totalCents is a number, not a string
     defineProjection('y', (on) =>
       on(InvoiceSentEvent, (data) => {
+        // @ts-expect-error — totalCents is a number, not a string
         const s: string = data.totalCents;
         void s;
       }),
