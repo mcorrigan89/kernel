@@ -12,7 +12,10 @@ import {
 } from './projection.js';
 import { ProjectionRunner } from './runner.js';
 
-class InvoiceSentEvent extends defineEvent('invoices.sent', z.object({ invoiceId: z.string(), totalCents: z.int() })) {}
+class InvoiceSentEvent extends defineEvent(
+  'invoices.sent',
+  z.object({ invoiceId: z.string(), totalCents: z.int() }),
+) {}
 class InvoicePaidEvent extends defineEvent('invoices.paid', z.object({ invoiceId: z.string() })) {}
 
 function logged(position: number, eventType: string, data: Record<string, unknown>): LoggedEvent {
@@ -66,7 +69,13 @@ function setup() {
         (client as Tx).stage(() => paid.add(invoiceId));
       });
     },
-    { truncate: (client) => (client as Tx).stage(() => { totals.clear(); paid.clear(); }) },
+    {
+      truncate: (client) =>
+        (client as Tx).stage(() => {
+          totals.clear();
+          paid.clear();
+        }),
+    },
   );
 
   return { source, totals, paid, positions, checkpoints, runner, summary };
@@ -81,7 +90,12 @@ describe('defineProjection', () => {
       }),
     ).toThrow(/duplicate handler for 'invoices.paid'/);
     // @ts-expect-error — totalCents is a number, not a string
-    defineProjection('y', (on) => on(InvoiceSentEvent, (data) => { const s: string = data.totalCents; void s; }));
+    defineProjection('y', (on) =>
+      on(InvoiceSentEvent, (data) => {
+        const s: string = data.totalCents;
+        void s;
+      }),
+    );
   });
 });
 
@@ -94,8 +108,10 @@ describe('ProjectionRunner — folding and checkpoints', () => {
       logged(3, 'invoices.paid', { invoiceId: 'i1' }),
     );
     const runner = new ProjectionRunner({
-      source: t.source, checkpoints: t.checkpoints,
-      runner: t.runner as TransactionRunner<never>, projections: [t.summary],
+      source: t.source,
+      checkpoints: t.checkpoints,
+      runner: t.runner as TransactionRunner<never>,
+      projections: [t.summary],
     });
 
     expect(await runner.tick()).toBe(3);
@@ -113,14 +129,19 @@ describe('ProjectionRunner — folding and checkpoints', () => {
     const errors: string[] = [];
     const flaky = defineProjection('flaky', (on) => {
       on(InvoiceSentEvent, ({ invoiceId, totalCents }, _event, client) => {
-        (client as Tx).stage(() => t.totals.set(invoiceId, (t.totals.get(invoiceId) ?? 0) + totalCents));
+        (client as Tx).stage(() =>
+          t.totals.set(invoiceId, (t.totals.get(invoiceId) ?? 0) + totalCents),
+        );
         if (failures++ === 0) throw new Error('transient handler crash'); // AFTER staging a write
       });
     });
-    const runner = new ProjectionRunner(
-      { source: t.source, checkpoints: t.checkpoints, runner: t.runner as TransactionRunner<never>,
-        projections: [flaky], onError: (e, name) => errors.push(`${name}:${(e as Error).message}`) },
-    );
+    const runner = new ProjectionRunner({
+      source: t.source,
+      checkpoints: t.checkpoints,
+      runner: t.runner as TransactionRunner<never>,
+      projections: [flaky],
+      onError: (e, name) => errors.push(`${name}:${(e as Error).message}`),
+    });
 
     expect(await runner.tick()).toBe(0); // crashed: nothing folded, nothing advanced
     expect(t.totals.has('i1')).toBe(false); // the staged write rolled back with the tx
@@ -136,11 +157,16 @@ describe('ProjectionRunner — folding and checkpoints', () => {
     const t = setup();
     t.source.events.push(logged(1, 'invoices.paid', { invoiceId: 'i1' }));
     const poison = defineProjection('poison', (on) => {
-      on(InvoicePaidEvent, () => { throw new Error('always broken'); });
+      on(InvoicePaidEvent, () => {
+        throw new Error('always broken');
+      });
     });
     const runner = new ProjectionRunner({
-      source: t.source, checkpoints: t.checkpoints, runner: t.runner as TransactionRunner<never>,
-      projections: [poison, t.summary], onError: () => {},
+      source: t.source,
+      checkpoints: t.checkpoints,
+      runner: t.runner as TransactionRunner<never>,
+      projections: [poison, t.summary],
+      onError: () => {},
     });
 
     await runner.tick();
@@ -151,9 +177,15 @@ describe('ProjectionRunner — folding and checkpoints', () => {
 
   it('batches respect batchSize; catchUp() drains to the end', async () => {
     const t = setup();
-    for (let i = 1; i <= 7; i++) t.source.events.push(logged(i, 'invoices.paid', { invoiceId: `i${i}` }));
+    for (let i = 1; i <= 7; i++)
+      t.source.events.push(logged(i, 'invoices.paid', { invoiceId: `i${i}` }));
     const runner = new ProjectionRunner(
-      { source: t.source, checkpoints: t.checkpoints, runner: t.runner as TransactionRunner<never>, projections: [t.summary] },
+      {
+        source: t.source,
+        checkpoints: t.checkpoints,
+        runner: t.runner as TransactionRunner<never>,
+        projections: [t.summary],
+      },
       { batchSize: 3 },
     );
 
@@ -170,7 +202,10 @@ describe('ProjectionRunner — folding and checkpoints', () => {
       logged(2, 'invoices.paid', { invoiceId: 'i1' }),
     );
     const runner = new ProjectionRunner({
-      source: t.source, checkpoints: t.checkpoints, runner: t.runner as TransactionRunner<never>, projections: [t.summary],
+      source: t.source,
+      checkpoints: t.checkpoints,
+      runner: t.runner as TransactionRunner<never>,
+      projections: [t.summary],
     });
     await runner.catchUp();
     t.totals.set('corrupted', 999); // simulate drift the rebuild must wipe
@@ -188,14 +223,21 @@ describe('ProjectionRunner — folding and checkpoints', () => {
     const t = setup();
     const bare = defineProjection('bare', (on) => void on(InvoicePaidEvent, () => {}));
     const runner = new ProjectionRunner({
-      source: t.source, checkpoints: t.checkpoints, runner: t.runner as TransactionRunner<never>, projections: [bare],
+      source: t.source,
+      checkpoints: t.checkpoints,
+      runner: t.runner as TransactionRunner<never>,
+      projections: [bare],
     });
     await expect(runner.rebuild('bare')).rejects.toThrow(/has no truncate/);
     await expect(runner.rebuild('nope')).rejects.toThrow(/unknown projection/);
     expect(
-      () => new ProjectionRunner({
-        source: t.source, checkpoints: t.checkpoints, runner: t.runner as TransactionRunner<never>, projections: [bare, bare],
-      }),
+      () =>
+        new ProjectionRunner({
+          source: t.source,
+          checkpoints: t.checkpoints,
+          runner: t.runner as TransactionRunner<never>,
+          projections: [bare, bare],
+        }),
     ).toThrow(/duplicate projection name/);
   });
 
@@ -204,8 +246,11 @@ describe('ProjectionRunner — folding and checkpoints', () => {
     t.source.events.push(logged(1, 'invoices.sent', { invoiceId: 'i1', totalCents: 'garbage' }));
     const errors: string[] = [];
     const runner = new ProjectionRunner({
-      source: t.source, checkpoints: t.checkpoints, runner: t.runner as TransactionRunner<never>,
-      projections: [t.summary], onError: (_e, name) => errors.push(name),
+      source: t.source,
+      checkpoints: t.checkpoints,
+      runner: t.runner as TransactionRunner<never>,
+      projections: [t.summary],
+      onError: (_e, name) => errors.push(name),
     });
 
     expect(await runner.tick()).toBe(0);

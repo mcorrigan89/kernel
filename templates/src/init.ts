@@ -28,8 +28,8 @@ export const eventBus = new InMemoryEventBus({
 });
 
 commandBus.use(
-  new LoggingMiddleware(logger),        // outermost: sees everything, incl. denials
-  new EntitlementMiddleware(catalog),   // deny before paying for a transaction
+  new LoggingMiddleware(logger), // outermost: sees everything, incl. denials
+  new EntitlementMiddleware(catalog), // deny before paying for a transaction
   new TransactionMiddleware(runner, txStorage, eventBus),
 );
 queryBus.use(new LoggingMiddleware(logger), new EntitlementMiddleware(catalog));

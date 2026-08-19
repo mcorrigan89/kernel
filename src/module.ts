@@ -85,7 +85,9 @@ export function defineModule<TDeps>(
       } catch (error) {
         // wiring failures name their module — "module 'invoices': bus:
         // handler already registered for 'invoices.send'"
-        throw new Error(`module '${name}': ${error instanceof Error ? error.message : String(error)}`);
+        throw new Error(
+          `module '${name}': ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
     },
   };

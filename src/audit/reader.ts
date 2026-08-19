@@ -87,7 +87,8 @@ export function memoryAuditReader(): AuditLogReader & { rows: AuditRow[] } {
         .filter((row) =>
           args.before
             ? row.occurredAt.getTime() < args.before.occurredAt.getTime() ||
-              (row.occurredAt.getTime() === args.before.occurredAt.getTime() && row.id < args.before.id)
+              (row.occurredAt.getTime() === args.before.occurredAt.getTime() &&
+                row.id < args.before.id)
             : true,
         )
         .sort(newestFirst)
@@ -99,7 +100,9 @@ export function memoryAuditReader(): AuditLogReader & { rows: AuditRow[] } {
     async causedBy(id) {
       return rows
         .filter((row) => row.causationEventId === id)
-        .sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime() || a.id.localeCompare(b.id));
+        .sort(
+          (a, b) => a.occurredAt.getTime() - b.occurredAt.getTime() || a.id.localeCompare(b.id),
+        );
     },
   };
 }

@@ -58,7 +58,11 @@ describe('pgEventLogWriter', () => {
   });
 
   it('identifiers are validated — a config typo fails loudly, not weirdly', () => {
-    expect(() => pgEventLogWriter({ table: 'evil; DROP TABLE x' })).toThrow(/invalid SQL identifier/);
-    expect(() => pgEventLogWriter({ columns: { hop: 'hop count' } })).toThrow(/invalid SQL identifier/);
+    expect(() => pgEventLogWriter({ table: 'evil; DROP TABLE x' })).toThrow(
+      /invalid SQL identifier/,
+    );
+    expect(() => pgEventLogWriter({ columns: { hop: 'hop count' } })).toThrow(
+      /invalid SQL identifier/,
+    );
   });
 });

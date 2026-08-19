@@ -18,21 +18,27 @@ const { command } = createMessageKit(z.object({ orgId: z.uuid() }));
 const ORG = '00000000-0000-4000-8000-000000000001';
 
 class SendReminderCommand extends command({
-  name: 'invoices.send_reminder', module: 'billing', description: 'x',
+  name: 'invoices.send_reminder',
+  module: 'billing',
+  description: 'x',
   input: z.object({ invoiceId: z.uuid(), note: z.string().optional() }),
   output: z.object({ sent: z.boolean() }),
   agent: { expose: true }, // ruleAction defaults to allowed
 }) {}
 
 class EscalateCommand extends command({
-  name: 'invoices.escalate', module: 'billing', description: 'x',
+  name: 'invoices.escalate',
+  module: 'billing',
+  description: 'x',
   input: z.object({ invoiceId: z.uuid() }),
   output: z.object({ ok: z.boolean() }),
   agent: { expose: true, ruleAction: false }, // exposed to the agent, NOT to rules
 }) {}
 
 class InternalCommand extends command({
-  name: 'invoices.internal', module: 'billing', description: 'x',
+  name: 'invoices.internal',
+  module: 'billing',
+  description: 'x',
   input: z.object({}),
   output: z.object({ ok: z.boolean() }),
   // no agent config at all
@@ -51,7 +57,10 @@ const overdueEvent: DomainEventLike = {
   data: { invoiceId: INVOICE, totalCents: 9000 },
 };
 const meta = (over?: Partial<EventMeta>): EventMeta => ({
-  actor: { type: 'user', userId: 'u1' }, hop: 0, eventLogId: 'evt-42', ...over,
+  actor: { type: 'user', userId: 'u1' },
+  hop: 0,
+  eventLogId: 'evt-42',
+  ...over,
 });
 
 const RULE: RuleLike = {
@@ -63,7 +72,10 @@ const RULE: RuleLike = {
   },
 };
 
-function setup(rules: RuleLike[], overrides?: Partial<ConstructorParameters<typeof AutomationEngine>[0]>) {
+function setup(
+  rules: RuleLike[],
+  overrides?: Partial<ConstructorParameters<typeof AutomationEngine>[0]>,
+) {
   const catalog = new Catalog();
   const commandBus = new CommandBus(catalog);
   const seen: { payload: Record<string, unknown>; ctx?: CallerContext }[] = [];
@@ -73,8 +85,16 @@ function setup(rules: RuleLike[], overrides?: Partial<ConstructorParameters<type
       return msg.payload.note === 'fail' ? err(new ReminderFailed('x')) : ok({ sent: true });
     },
   }));
-  commandBus.register(EscalateCommand, () => ({ async handle() { return ok({ ok: true }); } }));
-  commandBus.register(InternalCommand, () => ({ async handle() { return ok({ ok: true }); } }));
+  commandBus.register(EscalateCommand, () => ({
+    async handle() {
+      return ok({ ok: true });
+    },
+  }));
+  commandBus.register(InternalCommand, () => ({
+    async handle() {
+      return ok({ ok: true });
+    },
+  }));
 
   const evaluations: EvaluationRecord[] = [];
   const logs: string[] = [];
@@ -82,7 +102,12 @@ function setup(rules: RuleLike[], overrides?: Partial<ConstructorParameters<type
   const engine = new AutomationEngine({
     commandBus,
     catalog,
-    store: { async rulesFor(event) { storeCalls.push(event.eventType); return rules; } },
+    store: {
+      async rulesFor(event) {
+        storeCalls.push(event.eventType);
+        return rules;
+      },
+    },
     facts: {
       async resolve(_ctx, event) {
         return Object.fromEntries(Object.entries(event.data).map(([k, v]) => [`event.${k}`, v]));
@@ -119,7 +144,10 @@ describe('AutomationEngine — the governed dispatch', () => {
 
   it('non-matching rules dispatch nothing but still record their working', async () => {
     const t = setup([RULE]);
-    await t.engine.handle({ ...overdueEvent, data: { invoiceId: INVOICE, totalCents: 100 } }, meta());
+    await t.engine.handle(
+      { ...overdueEvent, data: { invoiceId: INVOICE, totalCents: 100 } },
+      meta(),
+    );
     expect(t.seen).toHaveLength(0);
     expect(t.evaluations[0]).toMatchObject({ matched: false, dispatched: [] });
   });
@@ -143,13 +171,14 @@ describe('AutomationEngine — the governed dispatch', () => {
 
   it('action guards: unknown, not-rule-actionable, and invalid input become outcomes, not crashes', async () => {
     const rule: RuleLike = {
-      id: 'r2', name: 'many actions',
+      id: 'r2',
+      name: 'many actions',
       definition: {
         conditions: {},
         actions: [
           { command: 'nope.missing', input: {} },
-          { command: 'invoices.escalate', input: {} },       // ruleAction: false — enforced at dispatch
-          { command: 'invoices.internal', input: {} },       // not agent-exposed at all
+          { command: 'invoices.escalate', input: {} }, // ruleAction: false — enforced at dispatch
+          { command: 'invoices.internal', input: {} }, // not agent-exposed at all
           { command: 'invoices.send_reminder', input: { invoiceId: 'not-a-uuid' } },
         ],
       },
@@ -167,8 +196,13 @@ describe('AutomationEngine — the governed dispatch', () => {
 
   it('a handler Err is an outcome; fire-once completion runs only on a match', async () => {
     const failing: RuleLike = {
-      ...RULE, id: 'r3', once: true,
-      definition: { conditions: {}, actions: [{ command: 'invoices.send_reminder', input: { note: 'fail' } }] },
+      ...RULE,
+      id: 'r3',
+      once: true,
+      definition: {
+        conditions: {},
+        actions: [{ command: 'invoices.send_reminder', input: { note: 'fail' } }],
+      },
     };
     const completed: string[] = [];
     const t = setup([failing], {
@@ -178,14 +212,26 @@ describe('AutomationEngine — the governed dispatch', () => {
     expect(t.evaluations[0]!.dispatched[0]!.outcome).toBe('error: invoices.reminder_failed');
     expect(completed).toEqual(['r3:rule']); // fired (even though the action errored) → completes
 
-    const unmatched: RuleLike = { ...RULE, id: 'r4', once: true, definition: { conditions: { all: [{ fact: 'event.totalCents', op: '>', value: 999999 }] }, actions: [{ command: 'invoices.send_reminder', input: {} }] } };
+    const unmatched: RuleLike = {
+      ...RULE,
+      id: 'r4',
+      once: true,
+      definition: {
+        conditions: { all: [{ fact: 'event.totalCents', op: '>', value: 999999 }] },
+        actions: [{ command: 'invoices.send_reminder', input: {} }],
+      },
+    };
     const t2 = setup([unmatched], { onFiredOnce: async (rule) => void completed.push(rule.id) });
     await t2.engine.handle(overdueEvent, meta());
     expect(completed).toEqual(['r3:rule']); // no match → no completion
   });
 
   it('a telemetry failure never undoes the actions', async () => {
-    const t = setup([RULE], { onEvaluation: () => { throw new Error('telemetry db down'); } });
+    const t = setup([RULE], {
+      onEvaluation: () => {
+        throw new Error('telemetry db down');
+      },
+    });
     await t.engine.handle(overdueEvent, meta());
     expect(t.seen).toHaveLength(1); // action dispatched and stayed dispatched
     expect(t.logs).toContain('automation telemetry write failed');

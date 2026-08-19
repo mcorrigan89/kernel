@@ -19,7 +19,15 @@ describe('pgAuditReader', () => {
     const client = fakeClient([
       {
         rows: [
-          { id: 'e2', event_type: 'a.b', payload: '{"n":1}', actor: '{"type":"rule","ruleId":"r1"}', hop: 1, causation_event_id: 'e1', occurred_at: '2026-01-02T00:00:00Z' },
+          {
+            id: 'e2',
+            event_type: 'a.b',
+            payload: '{"n":1}',
+            actor: '{"type":"rule","ruleId":"r1"}',
+            hop: 1,
+            causation_event_id: 'e1',
+            occurred_at: '2026-01-02T00:00:00Z',
+          },
         ],
       },
     ]);
@@ -29,7 +37,12 @@ describe('pgAuditReader', () => {
     });
 
     const rows = await reader.list(
-      { limit: 50, eventType: 'a.b', actorType: 'rule', before: { occurredAt: new Date('2026-01-03'), id: 'e9' } },
+      {
+        limit: 50,
+        eventType: 'a.b',
+        actorType: 'rule',
+        before: { occurredAt: new Date('2026-01-03'), id: 'e9' },
+      },
       PAYLOAD,
     );
 

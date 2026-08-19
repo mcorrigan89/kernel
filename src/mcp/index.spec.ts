@@ -2,7 +2,14 @@ import '../actors.js';
 import { describe, expect, it } from 'vitest';
 import { err, ok } from 'neverthrow';
 import { z } from 'zod';
-import { Catalog, CommandBus, createMessageKit, DomainError, QueryBus, type CallerContext } from '../index.js';
+import {
+  Catalog,
+  CommandBus,
+  createMessageKit,
+  DomainError,
+  QueryBus,
+  type CallerContext,
+} from '../index.js';
 import { handleMcpToolCall, mcpTools } from './index.js';
 
 const { command, query } = createMessageKit(z.object({ orgId: z.uuid() }));
@@ -47,12 +54,19 @@ function setup() {
       return ok({ id: msg.payload.invoiceId, sent: true });
     },
   }));
-  queryBus.register(ListQuery, () => ({ async handle() { return ok([]); } }));
+  queryBus.register(ListQuery, () => ({
+    async handle() {
+      return ok([]);
+    },
+  }));
   const ctx: CallerContext = {
     requestId: 'r1',
     transport: 'agent',
     actor: { type: 'agent', userId: 'u1' },
-    grants: { modules: new Set(['billing']), permissions: new Set(['invoices:write', 'invoices:read']) },
+    grants: {
+      modules: new Set(['billing']),
+      permissions: new Set(['invoices:write', 'invoices:read']),
+    },
     identity: { orgId: ORG },
     hop: 0,
   };
@@ -103,8 +117,13 @@ describe('handleMcpToolCall', () => {
     const unknown = await handleMcpToolCall(t.deps, t.ctx, 'nope', {});
     expect(unknown.isError).toBe(true);
     // a tool outside the caller's grants is unknown BY DESIGN — same path
-    const trimmed = { ...t.ctx, grants: { modules: new Set<string>(), permissions: new Set<string>() } };
-    const hidden = await handleMcpToolCall(t.deps, trimmed, 'invoices_send', { invoiceId: INVOICE });
+    const trimmed = {
+      ...t.ctx,
+      grants: { modules: new Set<string>(), permissions: new Set<string>() },
+    };
+    const hidden = await handleMcpToolCall(t.deps, trimmed, 'invoices_send', {
+      invoiceId: INVOICE,
+    });
     expect(hidden.isError).toBe(true);
     expect(hidden.content[0]!.text).toContain('Unknown tool');
   });

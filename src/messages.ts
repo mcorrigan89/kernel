@@ -181,10 +181,10 @@ export function createMessageKit<TIdSchema extends z.ZodType>(
   return {
     command: <TInput extends z.ZodType, TOutput extends z.ZodType>(
       def: MessageDef<TInput, TOutput>,
-    ) =>
-      define('command', def) as unknown as DefinedMessage<'command', TInput, TOutput, TIdentity>,
-    query: <TInput extends z.ZodType, TOutput extends z.ZodType>(def: MessageDef<TInput, TOutput>) =>
-      define('query', def) as unknown as DefinedMessage<'query', TInput, TOutput, TIdentity>,
+    ) => define('command', def) as unknown as DefinedMessage<'command', TInput, TOutput, TIdentity>,
+    query: <TInput extends z.ZodType, TOutput extends z.ZodType>(
+      def: MessageDef<TInput, TOutput>,
+    ) => define('query', def) as unknown as DefinedMessage<'query', TInput, TOutput, TIdentity>,
     identitySchema,
   };
 }

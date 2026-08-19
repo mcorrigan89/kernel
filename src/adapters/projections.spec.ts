@@ -17,8 +17,26 @@ describe('pgEventLogSource', () => {
     const client = fakeClient([
       {
         rows: [
-          { position: '4', id: 'e4', event_type: 'invoices.sent', payload: '{"cents":100}', actor: '{"type":"user","userId":"u1"}', hop: 0, causation_event_id: null, occurred_at: '2026-01-01T00:00:00Z' },
-          { position: 5, id: 'e5', event_type: 'invoices.paid', payload: { ok: true }, actor: { type: 'system', name: 's' }, hop: 1, causation_event_id: 'e4', occurred_at: new Date('2026-01-02') },
+          {
+            position: '4',
+            id: 'e4',
+            event_type: 'invoices.sent',
+            payload: '{"cents":100}',
+            actor: '{"type":"user","userId":"u1"}',
+            hop: 0,
+            causation_event_id: null,
+            occurred_at: '2026-01-01T00:00:00Z',
+          },
+          {
+            position: 5,
+            id: 'e5',
+            event_type: 'invoices.paid',
+            payload: { ok: true },
+            actor: { type: 'system', name: 's' },
+            hop: 1,
+            causation_event_id: 'e4',
+            occurred_at: new Date('2026-01-02'),
+          },
         ],
       },
     ]);
@@ -32,13 +50,20 @@ describe('pgEventLogSource', () => {
     expect(sql).toContain('ORDER BY position LIMIT $2');
     expect(client.calls[0]!.params).toEqual([3, 50]);
 
-    expect(events[0]).toMatchObject({ position: 4, eventLogId: 'e4', data: { cents: 100 }, actor: { type: 'user', userId: 'u1' } });
+    expect(events[0]).toMatchObject({
+      position: 4,
+      eventLogId: 'e4',
+      data: { cents: 100 },
+      actor: { type: 'user', userId: 'u1' },
+    });
     expect(events[1]).toMatchObject({ position: 5, hop: 1, causationEventId: 'e4' });
     expect(events[0]!.occurredAt).toBeInstanceOf(Date);
   });
 
   it('rejects non-identifier config loudly', () => {
-    expect(() => pgEventLogSource({ table: 'log; DROP TABLE users' })).toThrow(/invalid SQL identifier/);
+    expect(() => pgEventLogSource({ table: 'log; DROP TABLE users' })).toThrow(
+      /invalid SQL identifier/,
+    );
   });
 });
 

@@ -25,9 +25,15 @@ class Meter extends EventSourcedEntity {
     this.raise(new RebasedEvent({ total: this.total }));
   }
   protected applyEvent = applies((on) => {
-    on(TickedEvent, ({ n }) => { this.total += n; });
-    on(RebasedEvent, ({ total }) => { this.total = total; });       // RESET, not increment
-    on(ClosedPeriodEvent, ({ total }) => { this.total = total; });
+    on(TickedEvent, ({ n }) => {
+      this.total += n;
+    });
+    on(RebasedEvent, ({ total }) => {
+      this.total = total;
+    }); // RESET, not increment
+    on(ClosedPeriodEvent, ({ total }) => {
+      this.total = total;
+    });
   });
   override toSnapshot() {
     return { total: this.total };
@@ -43,7 +49,11 @@ function setup(deps?: Partial<EventSourcedRepositoryDeps<Meter>>) {
   const store = memoryEventStore();
   const txStorage = createTxStorage<string>();
   const eventBus = new InMemoryEventBus({
-    logWriter: { async write() { throw new Error('no'); } },
+    logWriter: {
+      async write() {
+        throw new Error('no');
+      },
+    },
     rootClient: 'ROOT',
     txBuffer: txStorage,
     onError: () => {},
@@ -61,7 +71,11 @@ function setup(deps?: Partial<EventSourcedRepositoryDeps<Meter>>) {
 }
 
 /** seed the store directly: [type, data] pairs become v1..vn */
-function seedStream(store: { rows: StoredEvent[] }, id: string, events: [string, Record<string, unknown>][]) {
+function seedStream(
+  store: { rows: StoredEvent[] },
+  id: string,
+  events: [string, Record<string, unknown>][],
+) {
   events.forEach(([eventType, data], i) => {
     store.rows.push({
       streamId: id,
@@ -80,7 +94,7 @@ describe('checkpoint anchoring', () => {
     seedStream(t.store, 'm1', [
       ['meters.ticked', { n: 5 }],
       ['meters.ticked', { n: 3 }],
-      ['meters.rebased', { total: 8 }],   // v3 — the anchor
+      ['meters.rebased', { total: 8 }], // v3 — the anchor
       ['meters.ticked', { n: 2 }],
     ]);
     const readSpy = vi.spyOn(t.store, 'readStream');
@@ -96,7 +110,7 @@ describe('checkpoint anchoring', () => {
     seedStream(t.store, 'm1', [
       ['meters.rebased', { total: 1 }],
       ['meters.ticked', { n: 100 }],
-      ['meters.period_closed', { total: 101 }],  // v3 — later kind wins
+      ['meters.period_closed', { total: 101 }], // v3 — later kind wins
       ['meters.ticked', { n: 4 }],
     ]);
     const meter = (await t.repo.load('m1'))!;
@@ -106,7 +120,7 @@ describe('checkpoint anchoring', () => {
   it('pre-checkpoint events are never folded — their appliers can be deleted', async () => {
     const t = setup();
     seedStream(t.store, 'm1', [
-      ['meters.retired_2024', { legacy: true }],  // NO applier registered — would throw if folded
+      ['meters.retired_2024', { legacy: true }], // NO applier registered — would throw if folded
       ['meters.rebased', { total: 42 }],
       ['meters.ticked', { n: 1 }],
     ]);
@@ -148,9 +162,9 @@ describe('checkpoint × snapshot precedence — the LATER anchor wins', () => {
     const snapshots = memorySnapshotStore();
     const t = setup({ snapshots: { store: snapshots, every: 100 } });
     seedStream(t.store, 'm1', [
-      ['meters.rebased', { total: 8 }],  // v1
-      ['meters.ticked', { n: 1 }],       // v2
-      ['meters.ticked', { n: 1 }],       // v3
+      ['meters.rebased', { total: 8 }], // v1
+      ['meters.ticked', { n: 1 }], // v2
+      ['meters.ticked', { n: 1 }], // v3
     ]);
     await snapshots.save('m1', { version: 2, schemaVersion: 1, state: { total: 9 } }, null);
 
@@ -164,9 +178,9 @@ describe('checkpoint × snapshot precedence — the LATER anchor wins', () => {
     const snapshots = memorySnapshotStore();
     const t = setup({ snapshots: { store: snapshots, every: 100 } });
     seedStream(t.store, 'm1', [
-      ['meters.ticked', { n: 100 }],     // v1 — the stale snapshot folded this era
-      ['meters.rebased', { total: 8 }],  // v2 — the boundary
-      ['meters.ticked', { n: 1 }],       // v3
+      ['meters.ticked', { n: 100 }], // v1 — the stale snapshot folded this era
+      ['meters.rebased', { total: 8 }], // v2 — the boundary
+      ['meters.ticked', { n: 1 }], // v3
     ]);
     await snapshots.save('m1', { version: 1, schemaVersion: 1, state: { total: 100 } }, null);
 
@@ -180,7 +194,9 @@ describe('checkpoint × snapshot precedence — the LATER anchor wins', () => {
 describe('checkpoint configuration errors', () => {
   it('a store without latestVersionOf refuses loudly', async () => {
     const bare: EventStore = {
-      append: async () => { throw new Error('unused'); },
+      append: async () => {
+        throw new Error('unused');
+      },
       readStream: async () => [],
       // no latestVersionOf
     };

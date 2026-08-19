@@ -65,7 +65,11 @@ export interface EventStore {
   /** OPTIONAL — required only when the repository configures a checkpoint:
    *  the highest stream version carrying any of the given event types
    *  (undefined when none exists). One indexed query in the pg adapter. */
-  latestVersionOf?(streamId: string, eventTypes: string[], client: unknown): Promise<number | undefined>;
+  latestVersionOf?(
+    streamId: string,
+    eventTypes: string[],
+    client: unknown,
+  ): Promise<number | undefined>;
 }
 
 /** In-memory store for tests and demos. Appends are immediate (NOT staged
@@ -78,7 +82,12 @@ export function memoryEventStore(): EventStore & { rows: StoredEvent[] } {
     rows,
     async append({ streamId, expectedVersion, entries }) {
       const current = rows.filter((row) => row.streamId === streamId).length;
-      if (current !== expectedVersion) return err(new StaleStreamError(`stream ${streamId} is at v${current}, expected v${expectedVersion}`));
+      if (current !== expectedVersion)
+        return err(
+          new StaleStreamError(
+            `stream ${streamId} is at v${current}, expected v${expectedVersion}`,
+          ),
+        );
       entries.forEach((entry, i) => {
         entry.eventLogId = `evt-${++seq}`;
         rows.push({

@@ -4,7 +4,15 @@ import { pgIdempotencyStore } from './idempotency.js';
 describe('pgIdempotencyStore', () => {
   function fakeClient(rowCount: number) {
     const calls: { sql: string; params: unknown[] }[] = [];
-    return { calls, client: { query: async (sql: string, params?: unknown[]) => { calls.push({ sql, params: params ?? [] }); return { rowCount }; } } };
+    return {
+      calls,
+      client: {
+        query: async (sql: string, params?: unknown[]) => {
+          calls.push({ sql, params: params ?? [] });
+          return { rowCount };
+        },
+      },
+    };
   }
 
   it('insert-on-conflict: rowCount 1 → claimed, 0 → duplicate', async () => {

@@ -9,7 +9,12 @@ describe('evaluate — operators', () => {
     const facts = { n: 5, s: 'open' };
     expect(evaluate({ all: [cond('s', '==', 'open')] }, facts).matched).toBe(true);
     expect(evaluate({ all: [cond('s', '!=', 'closed')] }, facts).matched).toBe(true);
-    expect(evaluate({ all: [cond('n', '>', 4), cond('n', '>=', 5), cond('n', '<', 6), cond('n', '<=', 5)] }, facts).matched).toBe(true);
+    expect(
+      evaluate(
+        { all: [cond('n', '>', 4), cond('n', '>=', 5), cond('n', '<', 6), cond('n', '<=', 5)] },
+        facts,
+      ).matched,
+    ).toBe(true);
     expect(evaluate({ all: [cond('n', '>', 5)] }, facts).matched).toBe(false);
   });
 
@@ -19,14 +24,24 @@ describe('evaluate — operators', () => {
   });
 
   it('contains: case-insensitive substring for strings, membership for arrays', () => {
-    expect(evaluate({ all: [cond('name', 'contains', 'ACME')] }, { name: 'Acme Corp' }).matched).toBe(true);
-    expect(evaluate({ all: [cond('tags', 'contains', 'urgent')] }, { tags: ['urgent', 'new'] }).matched).toBe(true);
-    expect(evaluate({ all: [cond('tags', 'contains', 'urgent')] }, { tags: ['new'] }).matched).toBe(false);
+    expect(
+      evaluate({ all: [cond('name', 'contains', 'ACME')] }, { name: 'Acme Corp' }).matched,
+    ).toBe(true);
+    expect(
+      evaluate({ all: [cond('tags', 'contains', 'urgent')] }, { tags: ['urgent', 'new'] }).matched,
+    ).toBe(true);
+    expect(evaluate({ all: [cond('tags', 'contains', 'urgent')] }, { tags: ['new'] }).matched).toBe(
+      false,
+    );
   });
 
   it('in: value-list membership', () => {
-    expect(evaluate({ all: [cond('status', 'in', ['open', 'review'])] }, { status: 'review' }).matched).toBe(true);
-    expect(evaluate({ all: [cond('status', 'in', ['open'])] }, { status: 'closed' }).matched).toBe(false);
+    expect(
+      evaluate({ all: [cond('status', 'in', ['open', 'review'])] }, { status: 'review' }).matched,
+    ).toBe(true);
+    expect(evaluate({ all: [cond('status', 'in', ['open'])] }, { status: 'closed' }).matched).toBe(
+      false,
+    );
   });
 });
 
@@ -37,11 +52,16 @@ describe('evaluate — fail-closed and composition', () => {
     const result = evaluate({ all: [cond('zone', '!=', 'restricted')] }, {});
     expect(result.matched).toBe(false);
     expect(result.checks[0]).toMatchObject({ actual: undefined, passed: false });
-    expect(evaluate({ all: [cond('zone', '==', null as never)] }, { zone: null }).matched).toBe(false);
+    expect(evaluate({ all: [cond('zone', '==', null as never)] }, { zone: null }).matched).toBe(
+      false,
+    );
   });
 
   it('all AND any compose; empty conditions match', () => {
-    const both: Conditions = { all: [cond('a', '==', 1)], any: [cond('b', '==', 2), cond('c', '==', 3)] };
+    const both: Conditions = {
+      all: [cond('a', '==', 1)],
+      any: [cond('b', '==', 2), cond('c', '==', 3)],
+    };
     expect(evaluate(both, { a: 1, b: 2 }).matched).toBe(true);
     expect(evaluate(both, { a: 1, b: 9, c: 9 }).matched).toBe(false);
     expect(evaluate(both, { a: 0, b: 2 }).matched).toBe(false);
@@ -49,10 +69,7 @@ describe('evaluate — fail-closed and composition', () => {
   });
 
   it('the trail is complete: every branch of `any` evaluates even after one passes', () => {
-    const result = evaluate(
-      { any: [cond('a', '==', 1), cond('b', '==', 2)] },
-      { a: 1, b: 9 },
-    );
+    const result = evaluate({ any: [cond('a', '==', 1), cond('b', '==', 2)] }, { a: 1, b: 9 });
     expect(result.matched).toBe(true);
     expect(result.checks).toHaveLength(2); // dry-run explanations need the full working
     expect(result.checks.map((c) => c.passed)).toEqual([true, false]);

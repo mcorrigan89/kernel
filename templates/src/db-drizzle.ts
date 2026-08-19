@@ -1,11 +1,7 @@
 // kernel:orm=drizzle
 // Drizzle: the runner adapts db.transaction(cb); you write the ~10-line
 // event-log writer against your event_log table.
-import {
-  createTxStorage,
-  drizzleTransactions,
-  type EventLogWriter,
-} from '@mcorrigan89/kernel';
+import { createTxStorage, drizzleTransactions, type EventLogWriter } from '@mcorrigan89/kernel';
 
 // TODO: import { drizzle } from 'drizzle-orm/node-postgres'; const db = drizzle(...);
 type DrizzleLike = Parameters<typeof drizzleTransactions>[0];

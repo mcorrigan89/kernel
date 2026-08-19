@@ -100,21 +100,19 @@ export function pgEventLogSource(options: PgEventLogSourceOptions = {}): EventLo
           occurred_at: Date | string;
         }[];
       };
-      return result.rows.map(
-        (row): LoggedEvent => ({
-          position: Number(row.position),
-          eventLogId: row.id,
-          eventType: row.event_type,
-          data:
-            typeof row.payload === 'string'
-              ? (JSON.parse(row.payload) as Record<string, unknown>)
-              : row.payload,
-          occurredAt: row.occurred_at instanceof Date ? row.occurred_at : new Date(row.occurred_at),
-          actor: typeof row.actor === 'string' ? JSON.parse(row.actor) : row.actor,
-          hop: row.hop ?? undefined,
-          causationEventId: row.causation_event_id ?? undefined,
-        }),
-      );
+      return result.rows.map((row): LoggedEvent => ({
+        position: Number(row.position),
+        eventLogId: row.id,
+        eventType: row.event_type,
+        data:
+          typeof row.payload === 'string'
+            ? (JSON.parse(row.payload) as Record<string, unknown>)
+            : row.payload,
+        occurredAt: row.occurred_at instanceof Date ? row.occurred_at : new Date(row.occurred_at),
+        actor: typeof row.actor === 'string' ? JSON.parse(row.actor) : row.actor,
+        hop: row.hop ?? undefined,
+        causationEventId: row.causation_event_id ?? undefined,
+      }));
     },
   };
 }

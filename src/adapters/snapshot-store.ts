@@ -67,14 +67,21 @@ export function pgSnapshotStore(options: PgSnapshotStoreOptions = {}): SnapshotS
   return {
     async load(streamId, client) {
       const result = (await (client as QueryableClient).query(loadSql, [streamId])) as {
-        rows: { version: number; schema_version: number; state: Record<string, unknown> | string }[];
+        rows: {
+          version: number;
+          schema_version: number;
+          state: Record<string, unknown> | string;
+        }[];
       };
       const row = result.rows[0];
       if (!row) return undefined;
       return {
         version: row.version,
         schemaVersion: row.schema_version,
-        state: typeof row.state === 'string' ? (JSON.parse(row.state) as Record<string, unknown>) : row.state,
+        state:
+          typeof row.state === 'string'
+            ? (JSON.parse(row.state) as Record<string, unknown>)
+            : row.state,
       };
     },
 

@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { evaluate } from './conditions.js';
-import { asConditions, defineFacts, factDescriptors, factsFrom, rulesFrom, type ConditionOf, type FactsOf } from './facts.js';
+import {
+  asConditions,
+  defineFacts,
+  factDescriptors,
+  factsFrom,
+  rulesFrom,
+  type ConditionOf,
+  type FactsOf,
+} from './facts.js';
 
 const orderFacts = defineFacts({
   'order.total_cents': { type: 'number', label: 'Order total', description: 'Total in cents' },
@@ -35,11 +43,23 @@ describe('defineFacts — the compile-time layer', () => {
     // @ts-expect-error — '>' is not a string op
     const wrongOp: ConditionOf<typeof orderFacts> = { fact: 'order.shipping', op: '>', value: 5 };
     // @ts-expect-error — numeric fact, string value
-    const wrongValue: ConditionOf<typeof orderFacts> = { fact: 'order.total_cents', op: '==', value: 'x' };
+    const wrongValue: ConditionOf<typeof orderFacts> = {
+      fact: 'order.total_cents',
+      op: '==',
+      value: 'x',
+    };
     // @ts-expect-error — in-list elements must match the fact type
-    const wrongList: ConditionOf<typeof orderFacts> = { fact: 'order.total_cents', op: 'in', value: ['a'] };
+    const wrongList: ConditionOf<typeof orderFacts> = {
+      fact: 'order.total_cents',
+      op: 'in',
+      value: ['a'],
+    };
     // @ts-expect-error — boolean facts support only == and !=
-    const boolOp: ConditionOf<typeof orderFacts> = { fact: 'order.rush', op: 'contains', value: true };
+    const boolOp: ConditionOf<typeof orderFacts> = {
+      fact: 'order.rush',
+      op: 'contains',
+      value: true,
+    };
     void [typo, wrongOp, wrongValue, wrongList, boolOp];
     expect(true).toBe(true);
   });
@@ -83,9 +103,18 @@ describe('defineFacts — the compile-time layer', () => {
 
     // the compile contract: missing fact, wrong type, unregistered key
     // @ts-expect-error — 'order.rush' missing: the mapper must be TOTAL (say null, don't omit)
-    factsFrom(orderFacts, (o: Order) => ({ 'order.total_cents': o.totalCents, 'order.shipping': null, 'order.tags': o.tags }));
+    factsFrom(orderFacts, (o: Order) => ({
+      'order.total_cents': o.totalCents,
+      'order.shipping': null,
+      'order.tags': o.tags,
+    }));
     // @ts-expect-error — string into a numeric fact
-    factsFrom(orderFacts, (o: Order) => ({ 'order.total_cents': String(o.totalCents), 'order.shipping': null, 'order.rush': o.rush, 'order.tags': o.tags }));
+    factsFrom(orderFacts, (o: Order) => ({
+      'order.total_cents': String(o.totalCents),
+      'order.shipping': null,
+      'order.rush': o.rush,
+      'order.tags': o.tags,
+    }));
     // unregistered keys: excess-property checking fires on direct annotation
     // (through factsFrom's generic return inference it does not — annotate
     // hand-built bags with FactsOf to get this check)
@@ -108,7 +137,9 @@ describe('defineFacts — the compile-time layer', () => {
       'order.tags': [],
     };
     const verdict = evaluate(
-      asConditions<typeof orderFacts>({ all: [{ fact: 'order.total_cents', op: '>', value: 100_00 }] }),
+      asConditions<typeof orderFacts>({
+        all: [{ fact: 'order.total_cents', op: '>', value: 100_00 }],
+      }),
       occurrence,
     );
     expect(verdict.matched).toBe(true);

@@ -118,7 +118,9 @@ const system =
 
 console.log('tools (from the catalog, grants-filtered):');
 for (const tool of tools) console.log(`  ${tool.name} — ${tool.description.split('\n')[0]}`);
-console.log(`\nsystem prompt tail:\n${TOOL_DISCIPLINE_PROMPT.split('\n').slice(0, 3).join('\n')} …`);
+console.log(
+  `\nsystem prompt tail:\n${TOOL_DISCIPLINE_PROMPT.split('\n').slice(0, 3).join('\n')} …`,
+);
 
 // ── 4. The loop — the SDK's, not ours ───────────────────────────────────────
 if (!process.env['ANTHROPIC_API_KEY']) {

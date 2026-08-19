@@ -7,7 +7,11 @@ import { pgEventStore } from './event-store.js';
 
 class Deposited extends defineEvent<{ cents: number }>('accounts.deposited') {}
 
-const META: EventMeta = { actor: { type: 'user', userId: 'u1' }, hop: 2, causationEventId: 'evt-parent' };
+const META: EventMeta = {
+  actor: { type: 'user', userId: 'u1' },
+  hop: 2,
+  causationEventId: 'evt-parent',
+};
 
 function fakeClient(results: { rowCount?: number; rows?: unknown[] }[] = []) {
   const calls: { sql: string; params: unknown[] }[] = [];
@@ -37,7 +41,9 @@ describe('pgEventStore.append', () => {
     expect(client.calls).toHaveLength(2);
     const sql = client.calls[0]!.sql;
     expect(sql).toContain('INSERT INTO event_log');
-    expect(sql).toContain('ON CONFLICT (stream_id, stream_version) WHERE stream_id IS NOT NULL DO NOTHING');
+    expect(sql).toContain(
+      'ON CONFLICT (stream_id, stream_version) WHERE stream_id IS NOT NULL DO NOTHING',
+    );
     // versions continue from expectedVersion: 6 then 7
     expect(client.calls[0]!.params[7]).toBe('acc-1');
     expect(client.calls[0]!.params[8]).toBe(6);
@@ -62,7 +68,9 @@ describe('pgEventStore.append', () => {
   });
 
   it('rejects non-identifier config loudly', () => {
-    expect(() => pgEventStore({ table: 'log; DROP TABLE users' })).toThrow(/invalid SQL identifier/);
+    expect(() => pgEventStore({ table: 'log; DROP TABLE users' })).toThrow(
+      /invalid SQL identifier/,
+    );
   });
 });
 
@@ -71,7 +79,9 @@ describe('pgEventStore.latestVersionOf', () => {
     const client = fakeClient([{ rows: [{ v: 7 }] }, { rows: [{ v: null }] }]);
     const store = pgEventStore();
 
-    expect(await store.latestVersionOf!('acc-1', ['acc.migrated_v2', 'acc.period_closed'], client)).toBe(7);
+    expect(
+      await store.latestVersionOf!('acc-1', ['acc.migrated_v2', 'acc.period_closed'], client),
+    ).toBe(7);
     expect(client.calls[0]!.sql).toContain('SELECT max(stream_version)');
     expect(client.calls[0]!.sql).toContain('event_type = ANY($2)');
     expect(client.calls[0]!.params).toEqual(['acc-1', ['acc.migrated_v2', 'acc.period_closed']]);
@@ -85,8 +95,22 @@ describe('pgEventStore.readStream', () => {
     const client = fakeClient([
       {
         rows: [
-          { id: 'e1', event_type: 'accounts.deposited', payload: { cents: 100 }, occurred_at: new Date('2026-01-01'), stream_id: 'acc-1', stream_version: 1 },
-          { id: 'e2', event_type: 'accounts.withdrew', payload: '{"cents":40}', occurred_at: '2026-01-02T00:00:00Z', stream_id: 'acc-1', stream_version: 2 },
+          {
+            id: 'e1',
+            event_type: 'accounts.deposited',
+            payload: { cents: 100 },
+            occurred_at: new Date('2026-01-01'),
+            stream_id: 'acc-1',
+            stream_version: 1,
+          },
+          {
+            id: 'e2',
+            event_type: 'accounts.withdrew',
+            payload: '{"cents":40}',
+            occurred_at: '2026-01-02T00:00:00Z',
+            stream_id: 'acc-1',
+            stream_version: 2,
+          },
         ],
       },
     ]);

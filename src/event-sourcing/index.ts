@@ -19,14 +19,7 @@ export {
   type EventStore,
   type StoredEvent,
 } from './store.js';
-export {
-  EventSourcedRepository,
-  type EventSourcedRepositoryDeps,
-} from './repository.js';
-export {
-  memorySnapshotStore,
-  type SnapshotStore,
-  type StreamSnapshot,
-} from './snapshot.js';
+export { EventSourcedRepository, type EventSourcedRepositoryDeps } from './repository.js';
+export { memorySnapshotStore, type SnapshotStore, type StreamSnapshot } from './snapshot.js';
 export { pgEventStore, type PgEventStoreOptions } from '../adapters/event-store.js';
 export { pgSnapshotStore, type PgSnapshotStoreOptions } from '../adapters/snapshot-store.js';

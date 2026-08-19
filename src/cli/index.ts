@@ -44,7 +44,8 @@ function pick<T extends string>(value: string, allowed: readonly T[], flag: stri
 
 function printReport(report: ScaffoldReport): void {
   for (const file of report.written) console.log(`  + ${file}`);
-  for (const file of report.skipped) console.log(`  = ${file} (exists — skipped; --force to overwrite)`);
+  for (const file of report.skipped)
+    console.log(`  = ${file} (exists — skipped; --force to overwrite)`);
   for (const note of report.notes) console.log(`  ! ${note}`);
 }
 

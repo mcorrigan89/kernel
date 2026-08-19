@@ -25,7 +25,6 @@ import {
   QueryBus,
   reactionContext,
   TransactionMiddleware,
-  type CallerContext,
   type EventLogWriter,
   type TransactionRunner,
 } from '@mcorrigan89/kernel';
@@ -185,7 +184,9 @@ class CreateInvoiceCommand extends command({
   name: 'invoices.create',
   module: 'billing',
   description: 'Create a draft invoice for an amount.',
-  input: z.object({ amountCents: z.int().min(1).describe('Amount in cents, e.g. 15000 = $150.00') }),
+  input: z.object({
+    amountCents: z.int().min(1).describe('Amount in cents, e.g. 15000 = $150.00'),
+  }),
   output: invoiceDTO,
   permission: 'invoices:write',
   agent: { expose: true },
@@ -298,7 +299,9 @@ const auditReader: AuditLogReader = {
   async list(args) {
     return db.eventLog
       .filter((row) => (args.eventType ? row.eventType === args.eventType : true))
-      .toSorted((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime() || b.id.localeCompare(a.id))
+      .toSorted(
+        (a, b) => b.occurredAt.getTime() - a.occurredAt.getTime() || b.id.localeCompare(a.id),
+      )
       .slice(0, args.limit);
   },
   async byId(id) {
@@ -347,7 +350,10 @@ const reader: typeof ctx = {
   grants: { modules: new Set(['billing']), permissions: new Set(['invoices:read']) },
 };
 const denied = await commandBus.send(new SendInvoiceCommand({ invoiceId: invoice.id }), reader);
-console.log('reader sending:', denied.isErr() ? `denied (${denied._unsafeUnwrapErr().code})` : 'BUG');
+console.log(
+  'reader sending:',
+  denied.isErr() ? `denied (${denied._unsafeUnwrapErr().code})` : 'BUG',
+);
 
 // the agent inventory, grants-filtered, glossaries included
 const tools = agentTools({ catalog, commandBus, queryBus }, ctx);

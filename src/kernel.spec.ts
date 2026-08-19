@@ -192,7 +192,10 @@ function setup() {
 describe('the kernel, end to end', () => {
   it('happy path: validates, merges identity, runs the tx, logs + delivers after commit', async () => {
     const t = setup();
-    const result = await t.commandBus.send(new SendInvoiceCommand({ invoiceId: INVOICE }), makeCtx());
+    const result = await t.commandBus.send(
+      new SendInvoiceCommand({ invoiceId: INVOICE }),
+      makeCtx(),
+    );
 
     expect(result.isOk()).toBe(true);
     expect(result._unsafeUnwrap()).toEqual({ id: INVOICE, sent: true });
@@ -220,7 +223,10 @@ describe('the kernel, end to end', () => {
 
   it('malformed input → Err(kernel.invalid_input) before any middleware or handler', async () => {
     const t = setup();
-    const result = await t.commandBus.send(new SendInvoiceCommand({ invoiceId: 'not-a-uuid' }), makeCtx());
+    const result = await t.commandBus.send(
+      new SendInvoiceCommand({ invoiceId: 'not-a-uuid' }),
+      makeCtx(),
+    );
     expect(result._unsafeUnwrapErr().code).toBe('kernel.invalid_input');
     expect(t.seen).toHaveLength(0);
     expect(t.db.txCount).toBe(0);
@@ -229,7 +235,10 @@ describe('the kernel, end to end', () => {
   it('a handler Err rolls back state AND event-log rows, delivers nothing', async () => {
     const t = setup();
     const missing = '00000000-0000-4000-8000-0000000000ff';
-    const result = await t.commandBus.send(new SendInvoiceCommand({ invoiceId: missing }), makeCtx());
+    const result = await t.commandBus.send(
+      new SendInvoiceCommand({ invoiceId: missing }),
+      makeCtx(),
+    );
 
     expect(result._unsafeUnwrapErr().code).toBe('invoices.not_found');
     expect(t.db.eventLog).toHaveLength(0); // the log row was staged, never applied
@@ -239,7 +248,9 @@ describe('the kernel, end to end', () => {
 
   it('entitlement: a missing module denies BEFORE a transaction ever opens', async () => {
     const t = setup();
-    const ctx = makeCtx({ grants: { modules: new Set(), permissions: new Set(['invoices:write']) } });
+    const ctx = makeCtx({
+      grants: { modules: new Set(), permissions: new Set(['invoices:write']) },
+    });
     const result = await t.commandBus.send(new SendInvoiceCommand({ invoiceId: INVOICE }), ctx);
     expect(result._unsafeUnwrapErr().code).toBe('kernel.module_not_enabled');
     expect(t.db.txCount).toBe(0);
@@ -265,9 +276,9 @@ describe('the kernel, end to end', () => {
 
   it('registration is safe by construction: duplicates and unknowns throw at the seams', async () => {
     const t = setup();
-    expect(() => t.commandBus.register(SendInvoiceCommand, () => ({ handle: async () => ok(1) }))).toThrow(
-      /already registered/,
-    );
+    expect(() =>
+      t.commandBus.register(SendInvoiceCommand, () => ({ handle: async () => ok(1) })),
+    ).toThrow(/already registered/);
     class UnregisteredCommand extends command({
       name: 'invoices.void',
       module: 'billing',
@@ -275,9 +286,9 @@ describe('the kernel, end to end', () => {
       input: sendInput,
       output: invoiceDTO,
     }) {}
-    await expect(t.commandBus.send(new UnregisteredCommand({ invoiceId: INVOICE }), makeCtx())).rejects.toThrow(
-      /No handler registered/,
-    );
+    await expect(
+      t.commandBus.send(new UnregisteredCommand({ invoiceId: INVOICE }), makeCtx()),
+    ).rejects.toThrow(/No handler registered/);
   });
 
   it('a reactive dispatch continues the causal chain: hop+1, causation = the triggering row', async () => {
@@ -340,7 +351,9 @@ describe('the kernel, end to end', () => {
         throw new Error('programmer error');
       },
     }));
-    await expect(t.commandBus.send(new CrashCommand({}), makeCtx())).rejects.toThrow('programmer error');
+    await expect(t.commandBus.send(new CrashCommand({}), makeCtx())).rejects.toThrow(
+      'programmer error',
+    );
     expect(t.db.eventLog).toHaveLength(0); // the tx rolled back with the throw
     expect(t.delivered).toHaveLength(0);
   });
@@ -354,9 +367,9 @@ describe('the kernel, end to end', () => {
       input: sendInput,
       output: invoiceDTO,
     }) {}
-    expect(() => t.commandBus.register(Clash as never, () => ({ handle: async () => ok(1) }))).toThrow(
-      /duplicate message name/,
-    );
+    expect(() =>
+      t.commandBus.register(Clash as never, () => ({ handle: async () => ok(1) })),
+    ).toThrow(/duplicate message name/);
   });
 
   it('the catalog carries the full self-description, sorted', () => {

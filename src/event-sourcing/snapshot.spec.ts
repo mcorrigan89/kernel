@@ -1,6 +1,11 @@
 import '../actors.js';
 import { describe, expect, it, vi } from 'vitest';
-import { createTxStorage, InMemoryEventBus, type DomainEventLike, type EventMeta } from '../index.js';
+import {
+  createTxStorage,
+  InMemoryEventBus,
+  type DomainEventLike,
+  type EventMeta,
+} from '../index.js';
 import { EventSourcedEntity } from './entity.js';
 import { EventSourcedRepository, type EventSourcedRepositoryDeps } from './repository.js';
 import { memorySnapshotStore } from './snapshot.js';
@@ -49,7 +54,11 @@ function setup(overrides?: Partial<NonNullable<EventSourcedRepositoryDeps<Counte
   const txStorage = createTxStorage<string>();
   const errors: string[] = [];
   const eventBus = new InMemoryEventBus({
-    logWriter: { async write() { throw new Error('no'); } },
+    logWriter: {
+      async write() {
+        throw new Error('no');
+      },
+    },
     rootClient: 'ROOT',
     txBuffer: txStorage,
     onError: () => {},
@@ -65,7 +74,11 @@ function setup(overrides?: Partial<NonNullable<EventSourcedRepositoryDeps<Counte
   return { store, snapshots, repo, errors };
 }
 
-async function persistBumps(t: { repo: EventSourcedRepository<Counter> }, id: string, count: number) {
+async function persistBumps(
+  t: { repo: EventSourcedRepository<Counter> },
+  id: string,
+  count: number,
+) {
   const loaded = (await t.repo.load(id)) ?? Counter.blank(id);
   for (let i = 0; i < count; i++) loaded.bump();
   (await t.repo.save(loaded, META))._unsafeUnwrap();
@@ -79,7 +92,11 @@ describe('snapshots — cache of the fold', () => {
     expect(t.snapshots.snapshots.size).toBe(0); // save never snapshots
     const loaded = (await t.repo.load('c1'))!; // 4-event replay ≥ every:3 → write
     expect(loaded.n).toBe(4);
-    expect(t.snapshots.snapshots.get('c1')).toMatchObject({ version: 4, schemaVersion: 1, state: { n: 4 } });
+    expect(t.snapshots.snapshots.get('c1')).toMatchObject({
+      version: 4,
+      schemaVersion: 1,
+      state: { n: 4 },
+    });
 
     await persistBumps(t, 'c1', 1); // v5
     const readSpy = vi.spyOn(t.store, 'readStream');
@@ -109,8 +126,12 @@ describe('snapshots — cache of the fold', () => {
   it('snapshot-store failures are cache misses, never command failures', async () => {
     const t = setup();
     await persistBumps(t, 'c1', 4);
-    t.snapshots.load = async () => { throw new Error('snapshot db down'); };
-    t.snapshots.save = async () => { throw new Error('snapshot db down'); };
+    t.snapshots.load = async () => {
+      throw new Error('snapshot db down');
+    };
+    t.snapshots.save = async () => {
+      throw new Error('snapshot db down');
+    };
 
     const loaded = (await t.repo.load('c1'))!; // full replay, write fails silently
     expect(loaded.n).toBe(4);
@@ -132,11 +153,20 @@ describe('snapshots — cache of the fold', () => {
     const store = memoryEventStore();
     const txStorage = createTxStorage<string>();
     const eventBus = new InMemoryEventBus({
-      logWriter: { async write() { throw new Error('no'); } },
-      rootClient: 'ROOT', txBuffer: txStorage, onError: () => {},
+      logWriter: {
+        async write() {
+          throw new Error('no');
+        },
+      },
+      rootClient: 'ROOT',
+      txBuffer: txStorage,
+      onError: () => {},
     });
     const repo = new EventSourcedRepository<NoSnapshotCounter>({
-      store, eventBus, txBuffer: txStorage, rootClient: 'ROOT',
+      store,
+      eventBus,
+      txBuffer: txStorage,
+      rootClient: 'ROOT',
       hydrate: (id) => NoSnapshotCounter.blank(id),
       snapshots: { store: memorySnapshotStore(), every: 1 },
     });

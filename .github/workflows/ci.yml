@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # publish.yml reuses this whole job as its gate — one definition of
+  # "green", no drifting copy in the release path
+  workflow_call:
 
 jobs:
   verify:
@@ -25,7 +28,13 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Typecheck (package + example)
+      - name: Lint
+        run: pnpm lint
+
+      - name: Format check
+        run: pnpm format:check
+
+      - name: Typecheck (package + examples)
         run: pnpm -r check-types
 
       - name: Test

@@ -25,7 +25,7 @@ export const archiveWidgetHandler = (deps: AppDeps) => ({
     const row = findWidgetRow(msg.payload.widgetId);
     if (!row) return err(new WidgetNotFound(`widget ${msg.payload.widgetId} not found`));
     const widget = Widget.fromRow(row);
-    const archived = widget.archive();        // the entity enforces the rule
+    const archived = widget.archive(); // the entity enforces the rule
     if (archived.isErr()) return err(archived.error);
     saveWidget(widget);
     await deps.eventBus.publish(widget.publishEvents());

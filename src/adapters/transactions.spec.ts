@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { callbackTransactions, drizzleTransactions, pgTransactions, prismaTransactions } from './transactions.js';
+import {
+  callbackTransactions,
+  drizzleTransactions,
+  pgTransactions,
+  prismaTransactions,
+} from './transactions.js';
 
 describe('prismaTransactions', () => {
   it('passes fn and mapped options through to $transaction', async () => {
@@ -105,7 +110,10 @@ describe('drizzleTransactions', () => {
     const configs: unknown[] = [];
     let rolledBack = 0;
     const db = {
-      async transaction<T>(fn: (tx: { marker: string }) => Promise<T>, config?: object): Promise<T> {
+      async transaction<T>(
+        fn: (tx: { marker: string }) => Promise<T>,
+        config?: object,
+      ): Promise<T> {
         configs.push(config);
         try {
           return await fn({ marker: 'drizzle-tx' });

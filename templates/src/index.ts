@@ -19,7 +19,10 @@ console.log('archived:', archived.isOk());
 
 // conflict: the entity refuses, everything rolls back, the error is a value
 const again = await commandBus.send(new ArchiveWidgetCommand({ widgetId: widget.id }), ctx);
-console.log('second archive:', again.isErr() ? `refused (${again._unsafeUnwrapErr().code})` : 'BUG');
+console.log(
+  'second archive:',
+  again.isErr() ? `refused (${again._unsafeUnwrapErr().code})` : 'BUG',
+);
 
 // entitlement: a reader cannot write
 const reader = makeCallerContext({
@@ -27,11 +30,17 @@ const reader = makeCallerContext({
   grants: { modules: new Set(['widgets']), permissions: new Set(['widgets:read']) },
 });
 const denied = await commandBus.send(new ArchiveWidgetCommand({ widgetId: widget.id }), reader);
-console.log('reader archiving:', denied.isErr() ? `denied (${denied._unsafeUnwrapErr().code})` : 'BUG');
+console.log(
+  'reader archiving:',
+  denied.isErr() ? `denied (${denied._unsafeUnwrapErr().code})` : 'BUG',
+);
 
 // the agent inventory, grants-filtered, glossaries included
 const tools = agentTools({ catalog, commandBus, queryBus }, ctx);
-console.log('agent tools:', tools.map((tool) => tool.name));
+console.log(
+  'agent tools:',
+  tools.map((tool) => tool.name),
+);
 
 // the event log — the causal chain, readable
 console.log('\nevent log (actor · hop · causation):');

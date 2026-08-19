@@ -87,6 +87,7 @@ your project's own instructions file:
 
 ```md
 <!-- in your AGENTS.md / CLAUDE.md -->
+
 This app is built on the `@mcorrigan89/kernel` CQRS kernel.
 Read node_modules/@mcorrigan89/kernel/AGENTS.md before adding or changing operations.
 ```
@@ -159,9 +160,17 @@ of anything missing.
 ```ts
 import { z } from 'zod';
 import {
-  Catalog, CommandBus, QueryBus, InMemoryEventBus,
-  LoggingMiddleware, EntitlementMiddleware, TransactionMiddleware,
-  createMessageKit, createTxStorage, prismaTransactions, type EventLogWriter,
+  Catalog,
+  CommandBus,
+  QueryBus,
+  InMemoryEventBus,
+  LoggingMiddleware,
+  EntitlementMiddleware,
+  TransactionMiddleware,
+  createMessageKit,
+  createTxStorage,
+  prismaTransactions,
+  type EventLogWriter,
 } from '@mcorrigan89/kernel';
 
 // 0. Your actor vocabulary — the classic five in one import, or declare your
@@ -184,9 +193,13 @@ const logWriter: EventLogWriter = {
   async write(entries, client) {
     for (const e of entries) {
       const row = await (client as Prisma.TransactionClient).eventLog.create({
-        data: { eventType: e.event.eventType, payload: e.event.data,
-                actor: e.meta.actor, hop: e.meta.hop,
-                causationEventId: e.meta.causationEventId ?? null },
+        data: {
+          eventType: e.event.eventType,
+          payload: e.event.data,
+          actor: e.meta.actor,
+          hop: e.meta.hop,
+          causationEventId: e.meta.causationEventId ?? null,
+        },
       });
       e.eventLogId = row.id; // delivery hands subscribers the row id
     }
@@ -198,12 +211,14 @@ const catalog = new Catalog();
 export const commandBus = new CommandBus(catalog);
 export const queryBus = new QueryBus(catalog);
 export const eventBus = new InMemoryEventBus({
-  logWriter, rootClient: prisma, txBuffer: txStorage,
+  logWriter,
+  rootClient: prisma,
+  txBuffer: txStorage,
   onError: (err, type) => logger.error({ err, type }, 'subscriber failed'),
 });
 commandBus.use(
-  new LoggingMiddleware(logger),                       // outermost: sees everything, incl. denials
-  new EntitlementMiddleware(catalog),                  // deny before paying for a transaction
+  new LoggingMiddleware(logger), // outermost: sees everything, incl. denials
+  new EntitlementMiddleware(catalog), // deny before paying for a transaction
   new TransactionMiddleware(prismaTransactions(prisma), txStorage, eventBus, { timeout: 60_000 }),
 );
 queryBus.use(new LoggingMiddleware(logger), new EntitlementMiddleware(catalog));
@@ -215,7 +230,8 @@ queryBus.use(new LoggingMiddleware(logger), new EntitlementMiddleware(catalog));
 import { defineEvent, DomainError } from '@mcorrigan89/kernel';
 
 export class InvoiceSentEvent extends defineEvent<{
-  invoiceId: string; totalCents: number;
+  invoiceId: string;
+  totalCents: number;
 }>('invoices.sent') {}
 
 export class InvoiceAlreadySent extends DomainError {
@@ -226,11 +242,11 @@ export class InvoiceAlreadySent extends DomainError {
 
 export class SendInvoiceCommand extends command({
   name: 'invoices.send',
-  module: 'billing',                       // entitlement: what the org bought
-  permission: 'invoices:write',            // authorization: who the caller is
+  module: 'billing', // entitlement: what the org bought
+  permission: 'invoices:write', // authorization: who the caller is
   description: 'Send a draft invoice to its customer. Call only when the user confirms.',
-  input: z.object({ invoiceId: z.uuid() }),   // wire schema — identity-free
-  output: invoiceDTO,                      // derives the Result type + documents results
+  input: z.object({ invoiceId: z.uuid() }), // wire schema — identity-free
+  output: invoiceDTO, // derives the Result type + documents results
   agent: { expose: true },
 }) {}
 
@@ -243,7 +259,10 @@ export const billingModule = defineModule<AppDeps>('billing', (m) => {
 composeModules({ commandBus, queryBus, eventBus }, deps, [billingModule, customersModule]);
 
 // any transport:
-const result = await commandBus.send(new SendInvoiceCommand({ invoiceId }), makeCallerContext(session));
+const result = await commandBus.send(
+  new SendInvoiceCommand({ invoiceId }),
+  makeCallerContext(session),
+);
 // → Result<z.output<typeof invoiceDTO>, DomainError>, fully inferred
 ```
 
@@ -277,9 +296,9 @@ export function makeCallerContext(session: Session) {
   return callerContext({
     transport: 'http',
     actor: { type: 'user', userId: session.userId },
-    grants: resolveGrants(session),          // org modules + role permissions
+    grants: resolveGrants(session), // org modules + role permissions
     identity: { organizationId: session.orgId, byUserId: session.userId },
-  });                                        // → hop 0; reactions use reactionContext
+  }); // → hop 0; reactions use reactionContext
 }
 ```
 
@@ -289,7 +308,12 @@ The transaction boundary is the `TransactionRunner` interface — pick the
 adapter matching your stack (all structurally typed; no driver imports):
 
 ```ts
-import { prismaTransactions, drizzleTransactions, callbackTransactions, pgTransactions } from '@mcorrigan89/kernel';
+import {
+  prismaTransactions,
+  drizzleTransactions,
+  callbackTransactions,
+  pgTransactions,
+} from '@mcorrigan89/kernel';
 
 // Prisma (or anything $transaction-shaped)
 const runner = prismaTransactions(prisma);
@@ -319,7 +343,7 @@ rides the same BEGIN/COMMIT as your state writes:
 ```ts
 import { pgEventLogWriter } from '@mcorrigan89/kernel';
 
-const logWriter = pgEventLogWriter();                    // event_log, snake_case columns
+const logWriter = pgEventLogWriter(); // event_log, snake_case columns
 const logWriter = pgEventLogWriter({ table: 'audit_events', columns: { eventType: 'kind' } });
 // suggested DDL lives in the adapter's doc comment (jsonb payload/actor,
 // indexes on event_type and causation_event_id)
@@ -341,9 +365,10 @@ m.on(InvoiceSentEvent, 'follow-upper', (deps) => ({
     await deps.commandBus.send(
       new FollowUpCommand({ invoiceId: event.data.invoiceId }),
       reactionContext({
-        meta,                                        // → hop+1, causation = this event's row
+        meta, // → hop+1, causation = this event's row
         actor: { type: 'system', name: 'follow-upper' },
-        grants: deps.orgGrants, identity: deps.systemIdentity,
+        grants: deps.orgGrants,
+        identity: deps.systemIdentity,
       }),
     );
   },
@@ -426,8 +451,13 @@ import { mcpTools, handleMcpToolCall } from '@mcorrigan89/kernel/mcp';
 // and a no-throw run() returning envelopes a model can always parse.
 // SDK-agnostic — maps onto Anthropic's tool runner (or any SDK) in 2 lines:
 const tools = agentTools({ catalog, commandBus, queryBus }, ctx).map((t) =>
-  betaZodTool({ name: t.name, description: t.description,
-                inputSchema: t.inputSchema as z.ZodObject, run: t.run }));
+  betaZodTool({
+    name: t.name,
+    description: t.description,
+    inputSchema: t.inputSchema as z.ZodObject,
+    run: t.run,
+  }),
+);
 
 // the same catalog as an MCP server (outputSchema + structuredContent
 // included) — wire the two functions into the official SDK in ~12 lines;
@@ -453,7 +483,7 @@ with one kit per app):
 import { auditModule, pgAuditReader } from '@mcorrigan89/kernel/audit';
 
 const audit = auditModule({
-  kit,                                       // YOUR message kit
+  kit, // YOUR message kit
   reader: pgAuditReader({
     client: pool,
     scopes: [{ column: 'organization_id', payloadKey: 'organizationId' }], // tenancy
@@ -482,20 +512,30 @@ JSON AST, not code — so a builder UI or an LLM authors a document, never a
 program:
 
 ```ts
-import { AutomationEngine, defineFacts, factsFrom, ruleActions, rulesFrom } from '@mcorrigan89/kernel/rules';
+import {
+  AutomationEngine,
+  defineFacts,
+  factsFrom,
+  ruleActions,
+  rulesFrom,
+} from '@mcorrigan89/kernel/rules';
 
 // the fact vocabulary, declared once — autocomplete + compile checking for
 // hardcoded rules, descriptors for builder UIs and agent prompts
 const invoiceFacts = defineFacts({
-  'event.totalCents': { type: 'number', label: 'Overdue amount', description: 'From the trigger, in cents' },
-  'invoice.status':   { type: 'string', label: 'Status', description: 'Current invoice status' },
+  'event.totalCents': {
+    type: 'number',
+    label: 'Overdue amount',
+    description: 'From the trigger, in cents',
+  },
+  'invoice.status': { type: 'string', label: 'Status', description: 'Current invoice status' },
 });
 
 // entities conform to the registry through a typed adapter: the mapping must
 // be TOTAL (unresolved is `null`, never omitted) and correctly typed — so
 // renaming a fact breaks adapters and hardcoded rules at compile time
 const invoiceToFacts = factsFrom(invoiceFacts, (invoice: InvoiceDTO) => ({
-  'event.totalCents': null,                      // this slice comes from the trigger, not the entity
+  'event.totalCents': null, // this slice comes from the trigger, not the entity
   'invoice.status': invoice.status ?? null,
 }));
 
@@ -503,19 +543,25 @@ const invoiceToFacts = factsFrom(invoiceFacts, (invoice: InvoiceDTO) => ({
 // `op:` narrows to the fact's type, a mismatched value is a compile error.
 // (Stored/LLM-authored rules validate through ruleSchema instead — same AST.)
 const policyRules = rulesFrom(invoiceFacts, [
-  { id: 'remind-large', name: 'remind on large overdue',
+  {
+    id: 'remind-large',
+    name: 'remind on large overdue',
     definition: {
       conditions: { all: [{ fact: 'event.totalCents', op: '>', value: 5000 }] },
-      actions: [{ command: 'invoices.send_reminder', input: { note: 'auto' } }] } },
+      actions: [{ command: 'invoices.send_reminder', input: { note: 'auto' } }],
+    },
+  },
 ]);
 
 const engine = new AutomationEngine({
-  commandBus, catalog, logger,
-  store:     { rulesFor: (event, meta) => loadEnabledRules(event) },   // YOUR persistence + scoping
-  facts:     { resolve: (ctx, event) => factsFor(ctx, event) },        // YOUR vocabulary, via the query bus
+  commandBus,
+  catalog,
+  logger,
+  store: { rulesFor: (event, meta) => loadEnabledRules(event) }, // YOUR persistence + scoping
+  facts: { resolve: (ctx, event) => factsFor(ctx, event) }, // YOUR vocabulary, via the query bus
   authority: async (rule) => ({ grants: orgGrants, identity: systemIdentity }), // what rules act WITH
   inputFromEvent: (event) => ({ invoiceId: event.data['invoiceId'] }), // defaults under action.input
-  onEvaluation: (record) => saveEvaluation(record),  // telemetry: every verdict + its working
+  onEvaluation: (record) => saveEvaluation(record), // telemetry: every verdict + its working
   onFiredOnce: (rule, ctx) => disableRule(rule, ctx), // fire-once rules complete themselves
 });
 // wire it like any subscriber:
@@ -557,10 +603,11 @@ false` — rules never author rules, by construction:
 import { rulesModule } from '@mcorrigan89/kernel/rules';
 
 const rules = rulesModule({
-  kit, catalog,
-  repository: yourRuleRepository,        // the writable seam (memoryRuleRepository in tests)
-  facts: invoiceFacts,                   // → builder_options
-  triggers: [InvoiceOverdueEvent],       // event CLASSES — typo-proof; enforced at create/update
+  kit,
+  catalog,
+  repository: yourRuleRepository, // the writable seam (memoryRuleRepository in tests)
+  facts: invoiceFacts, // → builder_options
+  triggers: [InvoiceOverdueEvent], // event CLASSES — typo-proof; enforced at create/update
 });
 composeModules(buses, deps, [...yourModules, rules.module]);
 // engine wiring: onFiredOnce dispatches rules.set_status — the fire-once
@@ -609,11 +656,19 @@ import { betaTool } from '@anthropic-ai/sdk/helpers/beta/json-schema';
 
 const tools = anthropicTools({ catalog, commandBus, queryBus }, ctx);
 const runner = new Anthropic().beta.messages.toolRunner({
-  model: 'claude-sonnet-5', max_tokens: 1024, max_iterations: 8,
+  model: 'claude-sonnet-5',
+  max_tokens: 1024,
+  max_iterations: 8,
   system: `${yourDomainFraming}\n\n${TOOL_DISCIPLINE_PROMPT}`,
   messages: [{ role: 'user', content: userMessage }],
-  tools: tools.map((t) => betaTool({ name: t.name, description: t.description,
-    inputSchema: t.input_schema as never, run: t.run })),
+  tools: tools.map((t) =>
+    betaTool({
+      name: t.name,
+      description: t.description,
+      inputSchema: t.input_schema as never,
+      run: t.run,
+    }),
+  ),
 });
 const finalMessage = await runner.runUntilDone();
 ```
@@ -627,9 +682,12 @@ for the complete runnable version (CI-safe without a key; live with one).
 ```ts
 import { makeCtx, grantsFor, captureEventBus } from '@mcorrigan89/kernel/testing';
 
-const ctx = makeCtx({ actor: { type: 'user', userId: 'u1' },
-                      identity: { orgId }, grants: grantsFor(catalog) });
-const events = captureEventBus();   // records publishes; deliver() fans out
+const ctx = makeCtx({
+  actor: { type: 'user', userId: 'u1' },
+  identity: { orgId },
+  grants: grantsFor(catalog),
+});
+const events = captureEventBus(); // records publishes; deliver() fans out
 ```
 
 ## Reliability: the durable bus + exactly-once processing
@@ -639,12 +697,22 @@ commit and delivery loses reactions, and failures don't retry. When that
 matters, swap in the durable pair — same `IEventBus`, publishers unchanged:
 
 ```ts
-import { DurableEventBus, OutboxDispatcher, pgOutboxStore, pgIdempotencyStore,
-         IdempotencyMiddleware } from '@mcorrigan89/kernel';
+import {
+  DurableEventBus,
+  OutboxDispatcher,
+  pgOutboxStore,
+  pgIdempotencyStore,
+  IdempotencyMiddleware,
+} from '@mcorrigan89/kernel';
 
 const outbox = pgOutboxStore({ client: pool });
-const eventBus = new DurableEventBus({ logWriter, outbox, rootClient: pool,
-                                       txBuffer: txStorage, onError });
+const eventBus = new DurableEventBus({
+  logWriter,
+  outbox,
+  rootClient: pool,
+  txBuffer: txStorage,
+  onError,
+});
 
 // subscribers gain a STABLE NAME — the delivery-tracking key. Each
 // (event, subscriber) pair retries independently; one failure never blocks
@@ -655,8 +723,11 @@ eventBus.subscribe(InvoiceSentEvent, receiptIssuer, { name: 'receipt-issuer' });
 // the poller: claims missed/failed deliveries (SKIP LOCKED — run as many
 // instances as you like), exponential backoff, dead-letter callback.
 const dispatcher = new OutboxDispatcher(
-  { store: outbox, redeliver: (c) => eventBus.redeliver(c),
-    onDeadLetter: (c, e) => alertOps(c, e) },
+  {
+    store: outbox,
+    redeliver: (c) => eventBus.redeliver(c),
+    onDeadLetter: (c, e) => alertOps(c, e),
+  },
   { maxAttempts: 8 },
 );
 dispatcher.start();
@@ -664,8 +735,12 @@ dispatcher.start();
 // exactly-once processing for reactions: the idempotency middleware claims
 // `${causationEventId}:${commandName}` INSIDE each command's transaction —
 // a redelivered event's reaction dedupes with zero consumer code.
-commandBus.use(logging, entitlement, transaction,
-               new IdempotencyMiddleware(pgIdempotencyStore(), txStorage));
+commandBus.use(
+  logging,
+  entitlement,
+  transaction,
+  new IdempotencyMiddleware(pgIdempotencyStore(), txStorage),
+);
 ```
 
 Delivery is hybrid: the fast path runs subscribers immediately after commit
@@ -818,36 +893,44 @@ tables of your own — and works for BOTH kinds of domain, because state-stored
 and event-sourced aggregates write the same log. The log ends up with two
 kinds of consumer, deliberately split:
 
-- the **(durable) event bus** drives *reactions* — dispatch a command, send
+- the **(durable) event bus** drives _reactions_ — dispatch a command, send
   an email. External side effects, at-least-once, per-subscriber retries.
-- the **projection runner** drives *derived state* — fold into tables,
+- the **projection runner** drives _derived state_ — fold into tables,
   **exactly-once** (each batch's table writes and checkpoint advance commit
   in ONE transaction — a crash rolls back both, so a fold can never
   double-apply or skip), rebuildable, allowed to lag by design.
 
 ```ts
-import { defineProjection, ProjectionRunner, pgEventLogSource, pgProjectionCheckpoints }
-  from '@mcorrigan89/kernel/projections';
+import {
+  defineProjection,
+  ProjectionRunner,
+  pgEventLogSource,
+  pgProjectionCheckpoints,
+} from '@mcorrigan89/kernel/projections';
 
-export const invoiceSummary = defineProjection('invoice-summary', (on) => {
-  // typed like the applies() fold: payloads flow from the event class,
-  // schema-form events are verified; unknown event types are IGNORED —
-  // a projection folds the whole app's log and cares about a few types
-  on(InvoiceSentEvent, async ({ invoiceId, totalCents }, event, client) => {
-    await upsertSummary(client, invoiceId, totalCents);  // client = the runner's tx
-  });
-}, { truncate: (client) => clearSummaries(client) });
+export const invoiceSummary = defineProjection(
+  'invoice-summary',
+  (on) => {
+    // typed like the applies() fold: payloads flow from the event class,
+    // schema-form events are verified; unknown event types are IGNORED —
+    // a projection folds the whole app's log and cares about a few types
+    on(InvoiceSentEvent, async ({ invoiceId, totalCents }, event, client) => {
+      await upsertSummary(client, invoiceId, totalCents); // client = the runner's tx
+    });
+  },
+  { truncate: (client) => clearSummaries(client) },
+);
 
 const runner = new ProjectionRunner({
-  source: pgEventLogSource(),              // reads the log in position order
-  checkpoints: pgProjectionCheckpoints(),  // one cursor row per projection
-  runner: pgTransactions(pool),            // the SAME TransactionRunner commands use
+  source: pgEventLogSource(), // reads the log in position order
+  checkpoints: pgProjectionCheckpoints(), // one cursor row per projection
+  runner: pgTransactions(pool), // the SAME TransactionRunner commands use
   projections: [invoiceSummary],
 });
-runner.start();                            // or tick()/catchUp() from cron
+runner.start(); // or tick()/catchUp() from cron
 
-await runner.rebuild('invoice-summary');   // truncate + reset cursor, atomically
-await runner.catchUp();                    // refold ALL of history — a deploy, not a backfill
+await runner.rebuild('invoice-summary'); // truncate + reset cursor, atomically
+await runner.catchUp(); // refold ALL of history — a deploy, not a backfill
 ```
 
 DDL: the log gains a global cursor (`ALTER TABLE event_log ADD COLUMN

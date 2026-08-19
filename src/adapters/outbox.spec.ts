@@ -78,8 +78,8 @@ describe('pgOutboxStore', () => {
   });
 
   it('identifiers are validated', () => {
-    expect(() => pgOutboxStore({ client: { query: async () => ({}) }, deliveriesTable: 'x;' })).toThrow(
-      /invalid SQL identifier/,
-    );
+    expect(() =>
+      pgOutboxStore({ client: { query: async () => ({}) }, deliveriesTable: 'x;' }),
+    ).toThrow(/invalid SQL identifier/);
   });
 });

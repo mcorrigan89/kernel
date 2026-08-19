@@ -42,9 +42,12 @@ function setup(options?: Partial<Parameters<typeof auditModule>[0]>) {
   const audit = auditModule({ kit, reader, ...options });
   composeModules(buses, {}, [audit.module]);
   const ctx: CallerContext = {
-    requestId: 'r', transport: 'test', actor: { type: 'user', userId: 'u1' },
+    requestId: 'r',
+    transport: 'test',
+    actor: { type: 'user', userId: 'u1' },
     grants: { modules: new Set(['audit']), permissions: new Set(['audit:read']) },
-    identity: { orgId: ORG }, hop: 0,
+    identity: { orgId: ORG },
+    hop: 0,
   };
   return { kit, reader, catalog, buses, audit, ctx };
 }
@@ -95,7 +98,11 @@ describe('auditModule — the packaged-domain factory', () => {
     const t = setup();
     for (let i = 1; i <= 5; i++) {
       t.reader.rows.push(
-        row({ id: `e${i}`, occurredAt: new Date(2026, 0, i), eventType: i % 2 ? 'a.odd' : 'a.even' }),
+        row({
+          id: `e${i}`,
+          occurredAt: new Date(2026, 0, i),
+          eventType: i % 2 ? 'a.odd' : 'a.even',
+        }),
       );
     }
     const page1 = (
@@ -113,7 +120,10 @@ describe('auditModule — the packaged-domain factory', () => {
     expect(page2.entries.map((entry) => entry.id)).toEqual(['e3', 'e2']);
 
     const filtered = (
-      await t.buses.queryBus.send(new t.audit.messages.AuditListQuery({ eventType: 'a.even' }), t.ctx)
+      await t.buses.queryBus.send(
+        new t.audit.messages.AuditListQuery({ eventType: 'a.even' }),
+        t.ctx,
+      )
     )._unsafeUnwrap();
     expect(filtered.entries.map((entry) => entry.id)).toEqual(['e4', 'e2']);
     expect(filtered.nextCursor).toBeNull();
@@ -177,6 +187,8 @@ describe('auditModule — the packaged-domain factory', () => {
   it('calling the factory twice trips the duplicate-name protection at compose time', () => {
     const t = setup();
     const again = auditModule({ kit: t.kit, reader: t.reader });
-    expect(() => composeModules(t.buses, {}, [again.module])).toThrow(/already registered|duplicate/);
+    expect(() => composeModules(t.buses, {}, [again.module])).toThrow(
+      /already registered|duplicate/,
+    );
   });
 });

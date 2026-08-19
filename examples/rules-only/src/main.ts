@@ -10,7 +10,15 @@
 // missing here is deliberate: no dispatch, no identity, no audit trail. The
 // pure layer JUDGES; only the kernel-coupled engine ACTS.
 
-import { defineFacts, evaluate, factDescriptors, factsFrom, rulesFrom, ruleSchema, type FactsOf } from '@mcorrigan89/kernel/rules';
+import {
+  defineFacts,
+  evaluate,
+  factDescriptors,
+  factsFrom,
+  rulesFrom,
+  ruleSchema,
+  type FactsOf,
+} from '@mcorrigan89/kernel/rules';
 
 // ── 0. The typed fact registry: IDE autocomplete for hardcoded rules ────────
 // One definition drives everything: `fact:` autocompletes to these names,
@@ -18,7 +26,11 @@ import { defineFacts, evaluate, factDescriptors, factsFrom, rulesFrom, ruleSchem
 // is a compile error — try changing '>' to 'contains' below.
 const orderFacts = defineFacts({
   'order.total_cents': { type: 'number', label: 'Order total', description: 'Total in cents' },
-  'order.shipping': { type: 'string', label: 'Shipping tier', description: "'ground' | 'overnight'" },
+  'order.shipping': {
+    type: 'string',
+    label: 'Shipping tier',
+    description: "'ground' | 'overnight'",
+  },
   'order.tags': { type: 'string[]', label: 'Tags', description: 'Freeform labels' },
 });
 
@@ -36,7 +48,13 @@ const POLICY = rulesFrom(orderFacts, [
 ]);
 console.log(`policy rules (hardcoded, typed): ${POLICY.map((rule) => rule.name).join(', ')}`);
 // ...and the SAME registry renders for builder UIs and agent prompts:
-console.log('fact vocabulary:', factDescriptors(orderFacts).map((fact) => `${fact.name} (${fact.type})`).join(', '), '\n');
+console.log(
+  'fact vocabulary:',
+  factDescriptors(orderFacts)
+    .map((fact) => `${fact.name} (${fact.type})`)
+    .join(', '),
+  '\n',
+);
 
 // ── 1. Authoring: a rule is a DOCUMENT, validated before it exists ──────────
 // An LLM or a form-builder UI produces this value; ruleSchema.parse is the
@@ -68,7 +86,11 @@ const occurrences: { label: string; facts: FactsOf<typeof orderFacts> }[] = [
   },
   {
     label: 'big order, tagged rush',
-    facts: { 'order.total_cents': 180_00, 'order.shipping': 'ground', 'order.tags': ['rush', 'gift'] },
+    facts: {
+      'order.total_cents': 180_00,
+      'order.shipping': 'ground',
+      'order.tags': ['rush', 'gift'],
+    },
   },
   {
     label: 'big but unhurried',
@@ -81,7 +103,10 @@ const occurrences: { label: string; facts: FactsOf<typeof orderFacts> }[] = [
   // the fail-closed case: the shipping fact never resolved — `null` is the
   // explicit "no answer". Even an `==` that WOULD have matched can't — and
   // more importantly, a `!=` could never sneak through on a missing answer.
-  { label: 'shipping fact unresolved', facts: { 'order.total_cents': 250_00, 'order.shipping': null, 'order.tags': [] } },
+  {
+    label: 'shipping fact unresolved',
+    facts: { 'order.total_cents': 250_00, 'order.shipping': null, 'order.tags': [] },
+  },
 ];
 
 // In a real app the bag comes from an entity/DTO through a typed ADAPTER —
@@ -99,7 +124,9 @@ const orderToFacts = factsFrom(orderFacts, (order: Order) => ({
 }));
 occurrences.push({
   label: 'via the typed adapter (entity → facts)',
-  facts: orderToFacts({ totalCents: 300_00, shipping: 'overnight', tags: [] }) as FactsOf<typeof orderFacts>,
+  facts: orderToFacts({ totalCents: 300_00, shipping: 'overnight', tags: [] }) as FactsOf<
+    typeof orderFacts
+  >,
 });
 
 for (const { label, facts } of occurrences) {
@@ -109,7 +136,9 @@ for (const { label, facts } of occurrences) {
   // and its verdict — `actual: undefined` reads as "could not be resolved"
   for (const check of verdict.checks) {
     const actual = check.actual === undefined ? '(unresolved)' : JSON.stringify(check.actual);
-    console.log(`    ${check.fact} ${check.op} ${JSON.stringify(check.expected)}  ·  actual ${actual}  →  ${check.passed}`);
+    console.log(
+      `    ${check.fact} ${check.op} ${JSON.stringify(check.expected)}  ·  actual ${actual}  →  ${check.passed}`,
+    );
   }
 }
 

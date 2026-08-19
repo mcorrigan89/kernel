@@ -152,7 +152,9 @@ export function ruleActions(catalog: Catalog): CatalogEntry[] {
 }
 
 function isRuleAction(entry: CatalogEntry): boolean {
-  return entry.kind === 'command' && entry.agent?.expose === true && entry.agent.ruleAction !== false;
+  return (
+    entry.kind === 'command' && entry.agent?.expose === true && entry.agent.ruleAction !== false
+  );
 }
 
 export class AutomationEngine implements IEventHandler {
@@ -259,7 +261,10 @@ export class AutomationEngine implements IEventHandler {
             dispatched,
           });
         } catch (error) {
-          this.deps.logger.warn({ ruleId: rule.id, err: error }, 'automation telemetry write failed');
+          this.deps.logger.warn(
+            { ruleId: rule.id, err: error },
+            'automation telemetry write failed',
+          );
         }
       }
     }
@@ -278,7 +283,7 @@ export class AutomationEngine implements IEventHandler {
     // input (authors may override); identity is NOT here: the bus injects
     // it from ctx, which is why a rule can never act across tenants no
     // matter what its stored document claims
-    const input = { ...(this.deps.inputFromEvent?.(event) ?? {}), ...action.input };
+    const input = { ...this.deps.inputFromEvent?.(event), ...action.input };
     const base = { command: action.command, input };
 
     const entry = this.deps.catalog.get(action.command);
@@ -295,16 +300,24 @@ export class AutomationEngine implements IEventHandler {
     // asks why an automation did nothing
     const wire = entry.input.safeParse(input);
     if (!wire.success) {
-      return { ...base, outcome: `invalid_input: ${wire.error.issues[0]?.message ?? 'schema mismatch'}` };
+      return {
+        ...base,
+        outcome: `invalid_input: ${wire.error.issues[0]?.message ?? 'schema mismatch'}`,
+      };
     }
 
     try {
-      const Ctor = entry.ctor as unknown as new (input: unknown) => Parameters<CommandBus['send']>[0];
+      const Ctor = entry.ctor as unknown as new (
+        input: unknown,
+      ) => Parameters<CommandBus['send']>[0];
       const result = (await this.deps.commandBus.send(new Ctor(wire.data), ctx)) as {
         isErr(): boolean;
         error?: { code?: string };
       };
-      return { ...base, outcome: result.isErr() ? `error: ${result.error?.code ?? 'unknown'}` : 'ok' };
+      return {
+        ...base,
+        outcome: result.isErr() ? `error: ${result.error?.code ?? 'unknown'}` : 'ok',
+      };
     } catch (error) {
       // a THROW here is a bug (business failures come back as Err values) —
       // recorded as its own outcome so the telemetry distinguishes "the

@@ -17,7 +17,12 @@ import type { IEventBus } from '../events/event-bus.js';
 import type { DomainEventLike } from '../events/event.js';
 import { defineEvent } from '../events/event.js';
 import { AutomationEngine } from './engine.js';
-import { memoryRuleRepository, RuleNotFound, rulesModule, RuleValidationFailed } from './rules-module.js';
+import {
+  memoryRuleRepository,
+  RuleNotFound,
+  rulesModule,
+  RuleValidationFailed,
+} from './rules-module.js';
 
 const ORG = '00000000-0000-4000-8000-000000000001';
 
@@ -36,7 +41,9 @@ function setup(overrides?: Partial<Parameters<typeof rulesModule>[0]>) {
   // one rule-actionable command for the vocabulary + engine to hit
   const reminded: Record<string, unknown>[] = [];
   class SendReminderCommand extends kit.command({
-    name: 'invoices.send_reminder', module: 'billing', description: 'Send a payment reminder.',
+    name: 'invoices.send_reminder',
+    module: 'billing',
+    description: 'Send a payment reminder.',
     input: z.object({ invoiceId: z.string() }),
     output: z.object({ sent: z.boolean() }),
     agent: { expose: true },
@@ -49,9 +56,14 @@ function setup(overrides?: Partial<Parameters<typeof rulesModule>[0]>) {
   }));
 
   // trigger list from the event CLASS — refactor-safe, typo-proof
-  class InvoiceOverdueEvent extends defineEvent('invoices.overdue', z.object({ invoiceId: z.string(), totalCents: z.int() })) {}
+  class InvoiceOverdueEvent extends defineEvent(
+    'invoices.overdue',
+    z.object({ invoiceId: z.string(), totalCents: z.int() }),
+  ) {}
   const rules = rulesModule({
-    kit, repository, catalog,
+    kit,
+    repository,
+    catalog,
     facts: { 'event.totalCents': { type: 'number', label: 'Amount', description: 'cents' } },
     triggers: [InvoiceOverdueEvent],
     ...overrides,
@@ -59,12 +71,15 @@ function setup(overrides?: Partial<Parameters<typeof rulesModule>[0]>) {
   composeModules(buses, {}, [rules.module]);
 
   const ctx: CallerContext = {
-    requestId: 'r', transport: 'test', actor: { type: 'user', userId: 'u1' },
+    requestId: 'r',
+    transport: 'test',
+    actor: { type: 'user', userId: 'u1' },
     grants: {
       modules: new Set(['automations', 'billing']),
       permissions: new Set(['rules:read', 'rules:write', 'invoices:write']),
     },
-    identity: { orgId: ORG }, hop: 0,
+    identity: { orgId: ORG },
+    hop: 0,
   };
   return { kit, repository, catalog, buses, rules, ctx, reminded };
 }
@@ -80,7 +95,15 @@ describe('rulesModule — the packaged rule-management domain', () => {
     expect(t.catalog.get('rules.list')!.permission).toBe('rules:read');
     expect(t.catalog.get('rules.create')!.permission).toBe('rules:write');
     expect(t.catalog.get('rules.set_status')!.kind).toBe('command');
-    for (const name of ['rules.list', 'rules.get', 'rules.create', 'rules.update', 'rules.set_status', 'rules.builder_options', 'rules.dry_run']) {
+    for (const name of [
+      'rules.list',
+      'rules.get',
+      'rules.create',
+      'rules.update',
+      'rules.set_status',
+      'rules.builder_options',
+      'rules.dry_run',
+    ]) {
       const entry = t.catalog.get(name)!;
       expect(entry.agent).toEqual({ expose: true, ruleAction: false }); // rules never author rules
     }
@@ -90,7 +113,11 @@ describe('rulesModule — the packaged rule-management domain', () => {
     const t = setup();
     const created = (
       await t.buses.commandBus.send(
-        new t.rules.messages.CreateRuleCommand({ name: 'remind big', trigger: 'invoices.overdue', definition: DEFINITION }),
+        new t.rules.messages.CreateRuleCommand({
+          name: 'remind big',
+          trigger: 'invoices.overdue',
+          definition: DEFINITION,
+        }),
         t.ctx,
       )
     )._unsafeUnwrap();
@@ -104,29 +131,40 @@ describe('rulesModule — the packaged rule-management domain', () => {
     const updated = (
       await t.buses.commandBus.send(
         new t.rules.messages.UpdateRuleCommand({
-          ruleId: created.id, name: 'remind bigger', trigger: 'invoices.overdue',
-          definition: DEFINITION, once: true,
+          ruleId: created.id,
+          name: 'remind bigger',
+          trigger: 'invoices.overdue',
+          definition: DEFINITION,
+          once: true,
         }),
         t.ctx,
       )
     )._unsafeUnwrap();
     expect(updated).toMatchObject({ name: 'remind bigger', once: true });
 
-    const missing = await t.buses.queryBus.send(new t.rules.messages.GetRuleQuery({ ruleId: 'nope' }), t.ctx);
+    const missing = await t.buses.queryBus.send(
+      new t.rules.messages.GetRuleQuery({ ruleId: 'nope' }),
+      t.ctx,
+    );
     expect(missing._unsafeUnwrapErr()).toBeInstanceOf(RuleNotFound);
   });
 
   it('authoring is gated: unknown triggers and out-of-vocabulary actions are validation errors', async () => {
     const t = setup();
     const badTrigger = await t.buses.commandBus.send(
-      new t.rules.messages.CreateRuleCommand({ name: 'bad trigger', trigger: 'nope.event', definition: DEFINITION }),
+      new t.rules.messages.CreateRuleCommand({
+        name: 'bad trigger',
+        trigger: 'nope.event',
+        definition: DEFINITION,
+      }),
       t.ctx,
     );
     expect(badTrigger._unsafeUnwrapErr()).toBeInstanceOf(RuleValidationFailed);
 
     const badAction = await t.buses.commandBus.send(
       new t.rules.messages.CreateRuleCommand({
-        name: 'bad action', trigger: 'invoices.overdue',
+        name: 'bad action',
+        trigger: 'invoices.overdue',
         definition: { ...DEFINITION, actions: [{ command: 'rules.create', input: {} }] }, // meta-loop attempt
       }),
       t.ctx,
@@ -136,7 +174,11 @@ describe('rulesModule — the packaged rule-management domain', () => {
     expect(error.message).toContain('rules.create'); // named, correctable
 
     const malformed = await t.buses.commandBus.send(
-      new t.rules.messages.CreateRuleCommand({ name: 'x', trigger: 'invoices.overdue', definition: { nope: true } as never }),
+      new t.rules.messages.CreateRuleCommand({
+        name: 'x',
+        trigger: 'invoices.overdue',
+        definition: { nope: true } as never,
+      }),
       t.ctx,
     );
     expect(malformed._unsafeUnwrapErr().code).toBe('kernel.invalid_input'); // wire schema, before the handler
@@ -153,7 +195,10 @@ describe('rulesModule — the packaged rule-management domain', () => {
 
     const dry = (
       await t.buses.queryBus.send(
-        new t.rules.messages.DryRunRuleQuery({ definition: DEFINITION, facts: { 'event.totalCents': 900_00 } }),
+        new t.rules.messages.DryRunRuleQuery({
+          definition: DEFINITION,
+          facts: { 'event.totalCents': 900_00 },
+        }),
         t.ctx,
       )
     )._unsafeUnwrap();
@@ -166,7 +211,12 @@ describe('rulesModule — the packaged rule-management domain', () => {
     const t = setup();
     const created = (
       await t.buses.commandBus.send(
-        new t.rules.messages.CreateRuleCommand({ name: 'remind once', trigger: 'invoices.overdue', definition: DEFINITION, once: true }),
+        new t.rules.messages.CreateRuleCommand({
+          name: 'remind once',
+          trigger: 'invoices.overdue',
+          definition: DEFINITION,
+          once: true,
+        }),
         t.ctx,
       )
     )._unsafeUnwrap();
@@ -175,7 +225,11 @@ describe('rulesModule — the packaged rule-management domain', () => {
       commandBus: t.buses.commandBus,
       catalog: t.catalog,
       store: t.repository, // the SAME object the messages manage
-      facts: { async resolve(_ctx, event) { return { 'event.totalCents': event.data['totalCents'] }; } },
+      facts: {
+        async resolve(_ctx, event) {
+          return { 'event.totalCents': event.data['totalCents'] };
+        },
+      },
       authority: async () => ({
         grants: t.ctx.grants, // includes rules:write — the self-disable dispatch needs it
         identity: { orgId: ORG },
@@ -193,7 +247,9 @@ describe('rulesModule — the packaged rule-management domain', () => {
     });
 
     const overdue: DomainEventLike = {
-      eventType: 'invoices.overdue', occurredAt: new Date(), data: { invoiceId: 'i1', totalCents: 900_00 },
+      eventType: 'invoices.overdue',
+      occurredAt: new Date(),
+      data: { invoiceId: 'i1', totalCents: 900_00 },
     };
     const meta: EventMeta = { actor: { type: 'user', userId: 'u1' }, hop: 0, eventLogId: 'evt-1' };
 
@@ -208,7 +264,9 @@ describe('rulesModule — the packaged rule-management domain', () => {
   it('calling the factory twice trips duplicate protection; names/permissions are overridable', () => {
     const t = setup();
     const again = rulesModule({ kit: t.kit, repository: t.repository });
-    expect(() => composeModules(t.buses, {}, [again.module])).toThrow(/already registered|duplicate/);
+    expect(() => composeModules(t.buses, {}, [again.module])).toThrow(
+      /already registered|duplicate/,
+    );
 
     const custom = setup({
       module: 'workflows',

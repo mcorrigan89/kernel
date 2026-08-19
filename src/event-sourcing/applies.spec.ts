@@ -59,8 +59,22 @@ describe('applies — typed dispatch', () => {
 
     const replayed = Account.blank('a1');
     replayed.loadFromHistory([
-      { streamId: 'a1', streamVersion: 1, eventType: 'accounts.opened', data: { owner: 'alice' }, occurredAt: new Date(), eventLogId: 'e1' },
-      { streamId: 'a1', streamVersion: 2, eventType: 'accounts.deposited', data: { cents: 500 }, occurredAt: new Date(), eventLogId: 'e2' },
+      {
+        streamId: 'a1',
+        streamVersion: 1,
+        eventType: 'accounts.opened',
+        data: { owner: 'alice' },
+        occurredAt: new Date(),
+        eventLogId: 'e1',
+      },
+      {
+        streamId: 'a1',
+        streamVersion: 2,
+        eventType: 'accounts.deposited',
+        data: { cents: 500 },
+        occurredAt: new Date(),
+        eventLogId: 'e2',
+      },
     ]);
     expect(replayed.owner).toBe('alice');
     expect(replayed.balance).toBe(500);
@@ -70,14 +84,23 @@ describe('applies — typed dispatch', () => {
     const eventType: 'accounts.deposited' = new DepositedEvent({ cents: 1 }).eventType;
     expect(eventType).toBe('accounts.deposited');
     // @ts-expect-error — cents is a number, not a string: payload types flow into the applier
-    applies((on) => on(DepositedEvent, (data) => { const s: string = data.cents; void s; }));
+    applies((on) =>
+      on(DepositedEvent, (data) => {
+        const s: string = data.cents;
+        void s;
+      }),
+    );
   });
 
   it('an unregistered event cannot even be RAISED — the throw fires at development time', () => {
     class Unregistered extends defineEvent<Record<string, never>>('accounts.unknown') {}
     class Sparse extends EventSourcedEntity {
-      static blank(id: string) { return new Sparse(id); }
-      poke() { this.raise(new Unregistered({})); }
+      static blank(id: string) {
+        return new Sparse(id);
+      }
+      poke() {
+        this.raise(new Unregistered({}));
+      }
       protected applyEvent = applies((on) => void on(OpenedEvent, () => {}));
     }
     expect(() => Sparse.blank('s1').poke()).toThrow(/no applier for 'accounts.unknown'/);
@@ -86,16 +109,35 @@ describe('applies — typed dispatch', () => {
   it("{ unknown: 'ignore' } skips deliberately retired event types on replay", () => {
     class Tolerant extends EventSourcedEntity {
       n = 0;
-      static blank(id: string) { return new Tolerant(id); }
+      static blank(id: string) {
+        return new Tolerant(id);
+      }
       protected applyEvent = applies(
-        (on) => void on(DepositedEvent, () => { this.n += 1; }),
+        (on) =>
+          void on(DepositedEvent, () => {
+            this.n += 1;
+          }),
         { unknown: 'ignore' },
       );
     }
     const entity = Tolerant.blank('t1');
     entity.loadFromHistory([
-      { streamId: 't1', streamVersion: 1, eventType: RetiredEvent.eventType, data: {}, occurredAt: new Date(), eventLogId: 'e1' },
-      { streamId: 't1', streamVersion: 2, eventType: 'accounts.deposited', data: { cents: 5 }, occurredAt: new Date(), eventLogId: 'e2' },
+      {
+        streamId: 't1',
+        streamVersion: 1,
+        eventType: RetiredEvent.eventType,
+        data: {},
+        occurredAt: new Date(),
+        eventLogId: 'e1',
+      },
+      {
+        streamId: 't1',
+        streamVersion: 2,
+        eventType: 'accounts.deposited',
+        data: { cents: 5 },
+        occurredAt: new Date(),
+        eventLogId: 'e2',
+      },
     ]);
     expect(entity.n).toBe(1);
   });
@@ -132,7 +174,12 @@ describe('applies — replay validation via payloadSchema', () => {
 
   it('phantom-form events (no schema) dispatch without validation', () => {
     let seen: unknown;
-    const fold = applies((on) => void on(OpenedEvent, (data) => { seen = data; }));
+    const fold = applies(
+      (on) =>
+        void on(OpenedEvent, (data) => {
+          seen = data;
+        }),
+    );
     fold(structural('accounts.opened', { owner: 42 })); // wrong shape, no schema to catch it
     expect(seen).toEqual({ owner: 42 }); // compile-only typing — the documented trade
   });

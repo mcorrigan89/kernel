@@ -93,7 +93,14 @@ function setup() {
     hop: 0,
     ...over,
   });
-  return { bus, ctx, claims, keys, runs: () => handlerRuns, setFail: (v: boolean) => (failNext = v) };
+  return {
+    bus,
+    ctx,
+    claims,
+    keys,
+    runs: () => handlerRuns,
+    setFail: (v: boolean) => (failNext = v),
+  };
 }
 
 describe('IdempotencyMiddleware', () => {
@@ -106,9 +113,15 @@ describe('IdempotencyMiddleware', () => {
 
   it('explicit key: first claim runs the handler; the second is a typed duplicate', async () => {
     const t = setup();
-    const first = await t.bus.send(new ChargeCommand({ amountCents: 100 }), t.ctx({ idempotencyKey: 'k1' }));
+    const first = await t.bus.send(
+      new ChargeCommand({ amountCents: 100 }),
+      t.ctx({ idempotencyKey: 'k1' }),
+    );
     expect(first.isOk()).toBe(true);
-    const second = await t.bus.send(new ChargeCommand({ amountCents: 100 }), t.ctx({ idempotencyKey: 'k1' }));
+    const second = await t.bus.send(
+      new ChargeCommand({ amountCents: 100 }),
+      t.ctx({ idempotencyKey: 'k1' }),
+    );
     expect(second.isErr()).toBe(true);
     expect(isDuplicateOperation(second._unsafeUnwrapErr())).toBe(true);
     expect(second._unsafeUnwrapErr().code).toBe('kernel.duplicate_operation');
@@ -128,12 +141,18 @@ describe('IdempotencyMiddleware', () => {
   it('a failed attempt rolls the claim back — the retry is NOT a duplicate', async () => {
     const t = setup();
     t.setFail(true);
-    const failed = await t.bus.send(new ChargeCommand({ amountCents: 100 }), t.ctx({ idempotencyKey: 'k2' }));
+    const failed = await t.bus.send(
+      new ChargeCommand({ amountCents: 100 }),
+      t.ctx({ idempotencyKey: 'k2' }),
+    );
     expect(failed._unsafeUnwrapErr().code).toBe('payments.broke');
     expect(t.keys.has('k2')).toBe(false); // rollback erased the claim
 
     t.setFail(false);
-    const retry = await t.bus.send(new ChargeCommand({ amountCents: 100 }), t.ctx({ idempotencyKey: 'k2' }));
+    const retry = await t.bus.send(
+      new ChargeCommand({ amountCents: 100 }),
+      t.ctx({ idempotencyKey: 'k2' }),
+    );
     expect(retry.isOk()).toBe(true);
     expect(t.runs()).toBe(2);
   });

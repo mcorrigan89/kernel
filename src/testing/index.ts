@@ -7,10 +7,7 @@
 
 import type { Catalog } from '../catalog.js';
 import type { Actor, CallerContext, Grants } from '../context.js';
-import type {
-  DomainEventLike,
-  EventClass,
-} from '../events/event.js';
+import type { DomainEventLike, EventClass } from '../events/event.js';
 import type { EventMeta, IEventBus, IEventHandler, PendingEvent } from '../events/event-bus.js';
 
 /** A caller context with test defaults. Actor and identity stay required —
@@ -65,7 +62,10 @@ export function captureEventBus(): CapturedEventBus {
   const bus: CapturedEventBus = {
     published: [],
     delivered: [],
-    subscribe<TEvent extends DomainEventLike>(event: EventClass<TEvent>, handler: IEventHandler<TEvent>) {
+    subscribe<TEvent extends DomainEventLike>(
+      event: EventClass<TEvent>,
+      handler: IEventHandler<TEvent>,
+    ) {
       const list = handlers.get(event.eventType) ?? [];
       list.push(handler as IEventHandler);
       handlers.set(event.eventType, list);

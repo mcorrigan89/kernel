@@ -107,7 +107,10 @@ export function pgEventStore(options: PgEventStoreOptions = {}): EventStore {
     },
 
     async latestVersionOf(streamId, eventTypes, client) {
-      const result = (await (client as QueryableClient).query(latestSql, [streamId, eventTypes])) as {
+      const result = (await (client as QueryableClient).query(latestSql, [
+        streamId,
+        eventTypes,
+      ])) as {
         rows: { v: number | string | null }[];
       };
       const version = result.rows[0]?.v;
@@ -126,16 +129,17 @@ export function pgEventStore(options: PgEventStoreOptions = {}): EventStore {
           stream_version: number;
         }[];
       };
-      return result.rows.map(
-        (row): StoredEvent => ({
-          streamId: row.stream_id,
-          streamVersion: row.stream_version,
-          eventType: row.event_type,
-          data: typeof row.payload === 'string' ? (JSON.parse(row.payload) as Record<string, unknown>) : row.payload,
-          occurredAt: row.occurred_at instanceof Date ? row.occurred_at : new Date(row.occurred_at),
-          eventLogId: row.id,
-        }),
-      );
+      return result.rows.map((row): StoredEvent => ({
+        streamId: row.stream_id,
+        streamVersion: row.stream_version,
+        eventType: row.event_type,
+        data:
+          typeof row.payload === 'string'
+            ? (JSON.parse(row.payload) as Record<string, unknown>)
+            : row.payload,
+        occurredAt: row.occurred_at instanceof Date ? row.occurred_at : new Date(row.occurred_at),
+        eventLogId: row.id,
+      }));
     },
   };
 }

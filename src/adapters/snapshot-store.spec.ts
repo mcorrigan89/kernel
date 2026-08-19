@@ -15,7 +15,11 @@ function fakeClient(results: { rows?: unknown[] }[] = []) {
 describe('pgSnapshotStore', () => {
   it('save upserts with a monotonic-version guard', async () => {
     const client = fakeClient();
-    await pgSnapshotStore().save('acc-1', { version: 7, schemaVersion: 2, state: { balance: 300 } }, client);
+    await pgSnapshotStore().save(
+      'acc-1',
+      { version: 7, schemaVersion: 2, state: { balance: 300 } },
+      client,
+    );
 
     const { sql, params } = client.calls[0]!;
     expect(sql).toContain('INSERT INTO stream_snapshots');
@@ -38,6 +42,8 @@ describe('pgSnapshotStore', () => {
   });
 
   it('rejects non-identifier config loudly', () => {
-    expect(() => pgSnapshotStore({ table: 'snap; DROP TABLE users' })).toThrow(/invalid SQL identifier/);
+    expect(() => pgSnapshotStore({ table: 'snap; DROP TABLE users' })).toThrow(
+      /invalid SQL identifier/,
+    );
   });
 });

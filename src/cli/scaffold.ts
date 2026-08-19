@@ -79,10 +79,21 @@ export function initApp(options: InitOptions): ScaffoldReport {
     force,
     report,
   );
-  copyTemplate(options.orm === 'memory' ? 'db.ts' : `db-${options.orm}.ts`, 'db.ts', dir, force, report);
+  copyTemplate(
+    options.orm === 'memory' ? 'db.ts' : `db-${options.orm}.ts`,
+    'db.ts',
+    dir,
+    force,
+    report,
+  );
   copyTemplate('init.ts', 'init.ts', dir, force, report, (content) =>
     // without the demo domain, strip the sample wiring — the markers stay
-    options.demo ? content : content.split('\n').filter((line) => !line.includes('widgets')).join('\n'),
+    options.demo
+      ? content
+      : content
+          .split('\n')
+          .filter((line) => !line.includes('widgets'))
+          .join('\n'),
   );
   if (options.demo) {
     copyTemplate('index.ts', 'index.ts', dir, force, report);
@@ -157,7 +168,9 @@ function wireIntoInit(dir: string, domain: string, report: ScaffoldReport): void
   const initPath = path.join(dir, 'init.ts');
 
   if (!fs.existsSync(initPath)) {
-    report.notes.push(`no ${initPath} — wire the module yourself:\n  ${importLine}\n  ${composeLine.trim()} (in composeModules)`);
+    report.notes.push(
+      `no ${initPath} — wire the module yourself:\n  ${importLine}\n  ${composeLine.trim()} (in composeModules)`,
+    );
     return;
   }
   const source = fs.readFileSync(initPath, 'utf8');
@@ -196,8 +209,11 @@ function checkProject(options: InitOptions, report: ScaffoldReport): void {
   const deps = { ...pkg.dependencies, ...pkg.devDependencies };
   const missing = ['@mcorrigan89/kernel', 'zod', 'neverthrow'].filter((d) => !deps[d]);
   if (missing.length > 0) report.notes.push(`install missing deps: pnpm add ${missing.join(' ')}`);
-  if (pkg.type !== 'module') report.notes.push(`set "type": "module" in package.json (the scaffold is ESM)`);
+  if (pkg.type !== 'module')
+    report.notes.push(`set "type": "module" in package.json (the scaffold is ESM)`);
   if (!fs.existsSync(path.join(projectRoot, 'tsconfig.json'))) {
-    report.notes.push(`no tsconfig.json — the scaffold expects "module": "nodenext" and "strict": true`);
+    report.notes.push(
+      `no tsconfig.json — the scaffold expects "module": "nodenext" and "strict": true`,
+    );
   }
 }

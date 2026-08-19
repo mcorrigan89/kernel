@@ -116,7 +116,9 @@ export class DurableEventBus implements IEventBus {
     }
     const list = this.subscriptions.get(event.eventType) ?? [];
     if (list.some((s) => s.name === options.name)) {
-      throw new Error(`durable-bus: duplicate subscriber '${options.name}' for '${event.eventType}'`);
+      throw new Error(
+        `durable-bus: duplicate subscriber '${options.name}' for '${event.eventType}'`,
+      );
     }
     list.push({ name: options.name, handler: handler as IEventHandler });
     this.subscriptions.set(event.eventType, list);
@@ -195,7 +197,12 @@ export class DurableEventBus implements IEventBus {
         } catch (error) {
           this.deps.onError(error, event.eventType, sub.name);
           if (eventLogId) {
-            await this.deps.outbox.markFailed(eventLogId, sub.name, describeError(error), new Date());
+            await this.deps.outbox.markFailed(
+              eventLogId,
+              sub.name,
+              describeError(error),
+              new Date(),
+            );
           }
         }
       }
@@ -275,7 +282,11 @@ export class OutboxDispatcher {
   /** One sweep: claim due deliveries, run each, mark the outcome. Public so
    *  tests and cron-style deployments can drive it without start(). */
   async tick(now = new Date()): Promise<number> {
-    const claimed = await this.deps.store.claimDue(this.options.batchSize, now, this.options.leaseMs);
+    const claimed = await this.deps.store.claimDue(
+      this.options.batchSize,
+      now,
+      this.options.leaseMs,
+    );
     for (const delivery of claimed) {
       try {
         await this.deps.redeliver(delivery);

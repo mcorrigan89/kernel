@@ -53,7 +53,9 @@ export function mcpTools(deps: ToolDeps, ctx: CallerContext): McpToolDefinition[
       description: describeWithResultFields(entry),
       inputSchema: z.toJSONSchema(entry.input) as McpToolDefinition['inputSchema'],
       outputSchema:
-        outputJson.type === 'object' ? (outputJson as McpToolDefinition['outputSchema']) : undefined,
+        outputJson.type === 'object'
+          ? (outputJson as McpToolDefinition['outputSchema'])
+          : undefined,
     };
   });
 }

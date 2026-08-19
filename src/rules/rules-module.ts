@@ -206,11 +206,14 @@ export function rulesModule<TDeps = unknown>(options: RulesModuleOptions) {
     input: z.object({}),
     output: z.object({
       facts: z.array(
-        z.object({ name: z.string(), label: z.string(), type: z.string(), description: z.string() }),
+        z.object({
+          name: z.string(),
+          label: z.string(),
+          type: z.string(),
+          description: z.string(),
+        }),
       ),
-      actions: z.array(
-        z.object({ name: z.string(), description: z.string() }),
-      ),
+      actions: z.array(z.object({ name: z.string(), description: z.string() })),
       triggers: z.array(z.string()),
     }),
     agent: { expose: true, ruleAction: false },
@@ -306,7 +309,10 @@ export function rulesModule<TDeps = unknown>(options: RulesModuleOptions) {
         return ok({
           facts: options.facts ? factDescriptors(options.facts) : [],
           actions: catalog
-            ? ruleActions(catalog).map((entry) => ({ name: entry.name, description: entry.description }))
+            ? ruleActions(catalog).map((entry) => ({
+                name: entry.name,
+                description: entry.description,
+              }))
             : [],
           triggers: triggers ?? [],
         });

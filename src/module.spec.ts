@@ -21,14 +21,25 @@ const ORG = '00000000-0000-4000-8000-000000000001';
 
 const dto = z.object({ n: z.int() });
 class DoubleCommand extends command({
-  name: 'math.double', module: 'math', description: 'x', input: dto, output: dto,
+  name: 'math.double',
+  module: 'math',
+  description: 'x',
+  input: dto,
+  output: dto,
 }) {}
 class ReadQuery extends query({
-  name: 'math.read', module: 'math', description: 'x', input: z.object({}), output: dto,
+  name: 'math.read',
+  module: 'math',
+  description: 'x',
+  input: z.object({}),
+  output: dto,
 }) {}
 class Happened extends defineEvent<{ n: number }>('math.happened') {}
 
-interface Deps { base: number; log: string[] }
+interface Deps {
+  base: number;
+  log: string[];
+}
 
 const mathModule = defineModule<Deps>('math', (m) => {
   m.command(DoubleCommand, (d) => ({
@@ -36,7 +47,11 @@ const mathModule = defineModule<Deps>('math', (m) => {
       return ok({ n: msg.payload.n * 2 + d.base });
     },
   }));
-  m.query(ReadQuery, (d) => ({ async handle() { return ok({ n: d.base }); } }));
+  m.query(ReadQuery, (d) => ({
+    async handle() {
+      return ok({ n: d.base });
+    },
+  }));
   m.on(Happened, 'math-watcher', (d) => ({ handle: (e) => void d.log.push(`saw ${e.data.n}`) }));
 });
 
@@ -49,9 +64,12 @@ function setup() {
   };
   const deps: Deps = { base: 100, log: [] };
   const ctx: CallerContext = {
-    requestId: 'r', transport: 'test', actor: { type: 'user', userId: 'u' },
+    requestId: 'r',
+    transport: 'test',
+    actor: { type: 'user', userId: 'u' },
     grants: { modules: new Set(['math']), permissions: new Set() },
-    identity: { orgId: ORG }, hop: 0,
+    identity: { orgId: ORG },
+    hop: 0,
   };
   return { catalog, buses, deps, ctx };
 }
@@ -78,7 +96,11 @@ describe('defineModule / composeModules', () => {
     const lazyModule = defineModule<Deps>('lazy', (m) => {
       m.command(DoubleCommand, () => {
         constructed += 1;
-        return { async handle(msg) { return ok({ n: msg.payload.n }); } };
+        return {
+          async handle(msg) {
+            return ok({ n: msg.payload.n });
+          },
+        };
       });
     });
     composeModules(t.buses, t.deps, [lazyModule]);
@@ -93,11 +115,19 @@ describe('defineModule / composeModules', () => {
 
     const t2 = setup();
     const clashing = defineModule<Deps>('clash', (m) => {
-      m.command(DoubleCommand, () => ({ async handle(msg) { return ok({ n: msg.payload.n }); } }));
+      m.command(DoubleCommand, () => ({
+        async handle(msg) {
+          return ok({ n: msg.payload.n });
+        },
+      }));
     });
     composeModules(t2.buses, t2.deps, [clashing]);
     const again = defineModule<Deps>('clash-2', (m) => {
-      m.command(DoubleCommand, () => ({ async handle(msg) { return ok({ n: msg.payload.n }); } }));
+      m.command(DoubleCommand, () => ({
+        async handle(msg) {
+          return ok({ n: msg.payload.n });
+        },
+      }));
     });
     expect(() => composeModules(t2.buses, t2.deps, [again])).toThrow(
       /module 'clash-2': bus: handler already registered/,
@@ -116,10 +146,16 @@ describe('defineModule / composeModules', () => {
     });
     // DomainError errs are fine
     class Nope extends DomainError {
-      readonly code = 'math.nope'; readonly kind = 'conflict' as const; readonly userMessage = 'x';
+      readonly code = 'math.nope';
+      readonly kind = 'conflict' as const;
+      readonly userMessage = 'x';
     }
     defineModule<Deps>('typed-2', (m) => {
-      m.command(DoubleCommand, () => ({ async handle() { return err(new Nope('no')); } }));
+      m.command(DoubleCommand, () => ({
+        async handle() {
+          return err(new Nope('no'));
+        },
+      }));
     });
     expect(true).toBe(true);
   });

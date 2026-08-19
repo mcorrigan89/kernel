@@ -55,7 +55,8 @@ class Account extends EventSourcedEntity {
   }
 
   withdraw(cents: number) {
-    if (cents > this.balance) return err(new InsufficientFunds(`have ${this.balance}, want ${cents}`));
+    if (cents > this.balance)
+      return err(new InsufficientFunds(`have ${this.balance}, want ${cents}`));
     this.raise(new WithdrewEvent({ cents }));
     return ok(undefined);
   }
@@ -80,7 +81,11 @@ function repoSetup() {
   const txStorage = createTxStorage<string>();
   const delivered: string[] = [];
   const eventBus = new InMemoryEventBus({
-    logWriter: { async write() { throw new Error('publishPersisted must never re-write'); } },
+    logWriter: {
+      async write() {
+        throw new Error('publishPersisted must never re-write');
+      },
+    },
     rootClient: 'ROOT',
     txBuffer: txStorage,
     onError: () => {},
@@ -229,66 +234,98 @@ describe('event sourcing through the full kernel (command → append → reactio
     const catalog = new Catalog();
     const commandBus = new CommandBus(catalog);
     const queryBus = new QueryBus(catalog); // unused; satisfies ModuleBuses shape
-    const runner: TransactionRunner<string> = { async run(fn) { return fn('TX'); } };
+    const runner: TransactionRunner<string> = {
+      async run(fn) {
+        return fn('TX');
+      },
+    };
     const delivered: { type: string; meta: EventMeta }[] = [];
     const eventBus = new InMemoryEventBus({
-      logWriter: { async write() { throw new Error('sourced events must not hit the log writer'); } },
+      logWriter: {
+        async write() {
+          throw new Error('sourced events must not hit the log writer');
+        },
+      },
       rootClient: 'ROOT',
       txBuffer: txStorage,
       onError: () => {},
     });
-    eventBus.subscribeAll({ handle: (e, meta) => void delivered.push({ type: e.eventType, meta }) });
+    eventBus.subscribeAll({
+      handle: (e, meta) => void delivered.push({ type: e.eventType, meta }),
+    });
     commandBus.use(new TransactionMiddleware(runner, txStorage, eventBus));
 
     const accounts = new EventSourcedRepository<Account>({
-      store, eventBus, txBuffer: txStorage, rootClient: 'ROOT',
+      store,
+      eventBus,
+      txBuffer: txStorage,
+      rootClient: 'ROOT',
       hydrate: (id) => Account.blank(id),
     });
 
-    const accountsModule = defineModule<{ accounts: EventSourcedRepository<Account> }>('accounts', (m) => {
-      m.command(DepositCommand, (d) => ({
-        async handle(msg) {
-          const account = (await d.accounts.load(msg.payload.accountId)) ?? Account.open(msg.payload.accountId);
-          account.deposit(msg.payload.cents);
-          const saved = await d.accounts.save(account);
-          if (saved.isErr()) return err(saved.error);
-          return ok({ balance: account.balance });
-        },
-      }));
-      m.command(WithdrawCommand, (d) => ({
-        async handle(msg) {
-          const account = await d.accounts.load(msg.payload.accountId);
-          if (!account) return err(new InsufficientFunds('no such account'));
-          const withdrew = account.withdraw(msg.payload.cents);
-          if (withdrew.isErr()) return err(withdrew.error);
-          const saved = await d.accounts.save(account);
-          if (saved.isErr()) return err(saved.error);
-          return ok({ balance: account.balance });
-        },
-      }));
-    });
+    const accountsModule = defineModule<{ accounts: EventSourcedRepository<Account> }>(
+      'accounts',
+      (m) => {
+        m.command(DepositCommand, (d) => ({
+          async handle(msg) {
+            const account =
+              (await d.accounts.load(msg.payload.accountId)) ?? Account.open(msg.payload.accountId);
+            account.deposit(msg.payload.cents);
+            const saved = await d.accounts.save(account);
+            if (saved.isErr()) return err(saved.error);
+            return ok({ balance: account.balance });
+          },
+        }));
+        m.command(WithdrawCommand, (d) => ({
+          async handle(msg) {
+            const account = await d.accounts.load(msg.payload.accountId);
+            if (!account) return err(new InsufficientFunds('no such account'));
+            const withdrew = account.withdraw(msg.payload.cents);
+            if (withdrew.isErr()) return err(withdrew.error);
+            const saved = await d.accounts.save(account);
+            if (saved.isErr()) return err(saved.error);
+            return ok({ balance: account.balance });
+          },
+        }));
+      },
+    );
     composeModules({ commandBus, queryBus, eventBus }, { accounts }, [accountsModule]);
 
     const ctx: CallerContext = {
-      requestId: 'r', transport: 'test', actor: { type: 'user', userId: 'u1' },
+      requestId: 'r',
+      transport: 'test',
+      actor: { type: 'user', userId: 'u1' },
       grants: { modules: new Set(['accounts']), permissions: new Set() },
-      identity: { orgId: ORG }, hop: 0,
+      identity: { orgId: ORG },
+      hop: 0,
     };
     return { commandBus, store, delivered, ctx };
   }
 
   it('commands fold state from the stream; delivery is after commit with meta intact', async () => {
     const t = kernelSetup();
-    expect((await t.commandBus.send(new DepositCommand({ accountId: ACC, cents: 500 }), t.ctx))._unsafeUnwrap()).toEqual({ balance: 500 });
-    expect((await t.commandBus.send(new WithdrawCommand({ accountId: ACC, cents: 200 }), t.ctx))._unsafeUnwrap()).toEqual({ balance: 300 });
+    expect(
+      (
+        await t.commandBus.send(new DepositCommand({ accountId: ACC, cents: 500 }), t.ctx)
+      )._unsafeUnwrap(),
+    ).toEqual({ balance: 500 });
+    expect(
+      (
+        await t.commandBus.send(new WithdrawCommand({ accountId: ACC, cents: 200 }), t.ctx)
+      )._unsafeUnwrap(),
+    ).toEqual({ balance: 300 });
 
     // stream is the source of truth: opened@1, deposited@2, withdrew@3
     expect(t.store.rows.map((r) => [r.eventType, r.streamVersion])).toEqual([
-      ['accounts.opened', 1], ['accounts.deposited', 2], ['accounts.withdrew', 3],
+      ['accounts.opened', 1],
+      ['accounts.deposited', 2],
+      ['accounts.withdrew', 3],
     ]);
     // delivered after commit, meta carrying the dispatch's actor
     expect(t.delivered.map((d) => d.type)).toEqual([
-      'accounts.opened', 'accounts.deposited', 'accounts.withdrew',
+      'accounts.opened',
+      'accounts.deposited',
+      'accounts.withdrew',
     ]);
     expect(t.delivered[0]!.meta.actor).toEqual({ type: 'user', userId: 'u1' });
     expect(t.delivered[0]!.meta.eventLogId).toBeDefined();
@@ -298,7 +335,10 @@ describe('event sourcing through the full kernel (command → append → reactio
     const t = kernelSetup();
     await t.commandBus.send(new DepositCommand({ accountId: ACC, cents: 100 }), t.ctx);
     const rowsBefore = t.store.rows.length;
-    const result = await t.commandBus.send(new WithdrawCommand({ accountId: ACC, cents: 999 }), t.ctx);
+    const result = await t.commandBus.send(
+      new WithdrawCommand({ accountId: ACC, cents: 999 }),
+      t.ctx,
+    );
     expect(result._unsafeUnwrapErr()).toBeInstanceOf(InsufficientFunds);
     expect(t.store.rows.length).toBe(rowsBefore);
   });
@@ -308,21 +348,33 @@ describe('DurableEventBus.publishPersisted', () => {
   it('enqueues delivery rows for already-persisted entries without re-writing the log', async () => {
     const enqueued: { entries: OutboxEntry[]; client: unknown }[] = [];
     const outbox: OutboxStore = {
-      async enqueue(entries, client) { enqueued.push({ entries, client }); },
-      async claimDue() { return []; },
+      async enqueue(entries, client) {
+        enqueued.push({ entries, client });
+      },
+      async claimDue() {
+        return [];
+      },
       async markDelivered() {},
       async markFailed() {},
     };
     const delivered: string[] = [];
     const bus = new DurableEventBus({
-      logWriter: { async write() { throw new Error('must not write'); } },
+      logWriter: {
+        async write() {
+          throw new Error('must not write');
+        },
+      },
       outbox,
       rootClient: 'ROOT',
       txBuffer: { getStore: () => undefined },
       onError: () => {},
     });
     class Happened extends defineEvent<{ n: number }>('es.happened') {}
-    bus.subscribe(Happened, { handle: (e) => void delivered.push(e.eventType) }, { name: 'watcher' });
+    bus.subscribe(
+      Happened,
+      { handle: (e) => void delivered.push(e.eventType) },
+      { name: 'watcher' },
+    );
 
     await bus.publishPersisted([
       { event: new Happened({ n: 1 }), meta: META, eventLogId: 'evt-77' },

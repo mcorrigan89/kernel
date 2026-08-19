@@ -31,7 +31,10 @@ function fakeStore() {
     meta: EventMeta;
   };
   const rows: Row[] = [];
-  const eventsById = new Map<string, { eventType: string; data: Record<string, unknown>; occurredAt: Date; meta: EventMeta }>();
+  const eventsById = new Map<
+    string,
+    { eventType: string; data: Record<string, unknown>; occurredAt: Date; meta: EventMeta }
+  >();
 
   const store: OutboxStore & { rows: Row[]; recordEvent: (id: string, e: PendingEvent) => void } = {
     rows,
@@ -50,21 +53,17 @@ function fakeStore() {
       }
     },
     async claimDue(limit, now, leaseMs) {
-      const due = rows
-        .filter((r) => r.status === 'pending' && r.notBefore <= now)
-        .slice(0, limit);
+      const due = rows.filter((r) => r.status === 'pending' && r.notBefore <= now).slice(0, limit);
       for (const r of due) r.notBefore = new Date(now.getTime() + leaseMs); // the lease
-      return due.map(
-        (r): ClaimedDelivery => ({
-          eventLogId: r.eventLogId,
-          subscriber: r.subscriber,
-          attempts: r.attempts,
-          eventType: r.eventType,
-          data: r.data,
-          occurredAt: r.occurredAt,
-          meta: r.meta,
-        }),
-      );
+      return due.map((r): ClaimedDelivery => ({
+        eventLogId: r.eventLogId,
+        subscriber: r.subscriber,
+        attempts: r.attempts,
+        eventType: r.eventType,
+        data: r.data,
+        occurredAt: r.occurredAt,
+        meta: r.meta,
+      }));
     },
     async markDelivered(id, subscriber) {
       const row = rows.find((r) => r.eventLogId === id && r.subscriber === subscriber)!;
@@ -131,7 +130,15 @@ describe('DurableEventBus — publish + fast path', () => {
   it('one failing subscriber never blocks its sibling — independent rows', async () => {
     const store = fakeStore();
     const { bus, errors } = makeBus(store);
-    bus.subscribe(Sent, { handle: () => { throw new Error('boom'); } }, { name: 'bad' });
+    bus.subscribe(
+      Sent,
+      {
+        handle: () => {
+          throw new Error('boom');
+        },
+      },
+      { name: 'bad' },
+    );
     const ran: string[] = [];
     bus.subscribe(Sent, { handle: () => void ran.push('good') }, { name: 'good' });
 
@@ -266,13 +273,23 @@ describe('OutboxDispatcher — the crash window closes', () => {
     const store = fakeStore();
     const { bus } = makeBus(store, 0); // no grace — due immediately
     const seen: { id: unknown; meta: EventMeta }[] = [];
-    bus.subscribe(Sent, { handle: (e, meta) => void seen.push({ id: e.data['invoiceId'], meta }) }, { name: 'a' });
+    bus.subscribe(
+      Sent,
+      { handle: (e, meta) => void seen.push({ id: e.data['invoiceId'], meta }) },
+      { name: 'a' },
+    );
 
     // simulate the crash window: publish writes log + outbox rows, then the
     // process "dies" before deliver() — so we simply never call it
-    const entry: PendingEvent = { event: new Sent({ invoiceId: 'i9' }), meta: { ...META, causationEventId: 'evt-0' } };
+    const entry: PendingEvent = {
+      event: new Sent({ invoiceId: 'i9' }),
+      meta: { ...META, causationEventId: 'evt-0' },
+    };
     await bus['deps'].logWriter.write([entry], null);
-    await store.enqueue([{ eventLogId: entry.eventLogId!, subscriber: 'a', notBefore: new Date(0) }], null);
+    await store.enqueue(
+      [{ eventLogId: entry.eventLogId!, subscriber: 'a', notBefore: new Date(0) }],
+      null,
+    );
 
     const dispatcher = new OutboxDispatcher({ store, redeliver: (c) => bus.redeliver(c) });
     const processed = await dispatcher.tick();
@@ -288,7 +305,15 @@ describe('OutboxDispatcher — the crash window closes', () => {
   it('failures back off exponentially; exhaustion dead-letters with the callback', async () => {
     const store = fakeStore();
     const { bus } = makeBus(store, 0);
-    bus.subscribe(Sent, { handle: () => { throw new Error('always'); } }, { name: 'a' });
+    bus.subscribe(
+      Sent,
+      {
+        handle: () => {
+          throw new Error('always');
+        },
+      },
+      { name: 'a' },
+    );
     await bus['deps'].logWriter.write(
       [{ event: new Sent({ invoiceId: 'i1' }), meta: META } as PendingEvent],
       null,
@@ -297,7 +322,11 @@ describe('OutboxDispatcher — the crash window closes', () => {
 
     const dead: string[] = [];
     const dispatcher = new OutboxDispatcher(
-      { store, redeliver: (c) => bus.redeliver(c), onDeadLetter: (c) => void dead.push(c.subscriber) },
+      {
+        store,
+        redeliver: (c) => bus.redeliver(c),
+        onDeadLetter: (c) => void dead.push(c.subscriber),
+      },
       { maxAttempts: 3, baseDelayMs: 1000, leaseMs: 0 },
     );
 
@@ -338,7 +367,10 @@ describe('OutboxDispatcher — the crash window closes', () => {
       [{ event: new Sent({ invoiceId: 'i1' }), meta: META } as PendingEvent],
       null,
     );
-    await store.enqueue([{ eventLogId: 'evt-1', subscriber: 'ghost', notBefore: new Date(0) }], null);
+    await store.enqueue(
+      [{ eventLogId: 'evt-1', subscriber: 'ghost', notBefore: new Date(0) }],
+      null,
+    );
     const failures: string[] = [];
     const dispatcher = new OutboxDispatcher({
       store,

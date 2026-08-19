@@ -53,7 +53,13 @@ class Tx {
     for (const apply of this.staged) apply();
   }
 }
-const eventLog: { id: string; type: string; actor: string; hop: number; causation: string | null }[] = [];
+const eventLog: {
+  id: string;
+  type: string;
+  actor: string;
+  hop: number;
+  causation: string | null;
+}[] = [];
 const runner: TransactionRunner<Tx> = {
   async run(fn) {
     const tx = new Tx();
@@ -154,7 +160,11 @@ const billingModule = defineModule<Deps>('billing', (m) => {
 // it below, and a typo'd name or an illegal op is a COMPILE error (a bare
 // `RuleLike[]` annotation would check nothing: `definition` is `unknown`).
 const invoiceFacts = defineFacts({
-  'event.totalCents': { type: 'number', label: 'Overdue amount', description: 'From the trigger event, in cents' },
+  'event.totalCents': {
+    type: 'number',
+    label: 'Overdue amount',
+    description: 'From the trigger event, in cents',
+  },
   'event.invoiceId': { type: 'string', label: 'Invoice id', description: 'The overdue invoice' },
 });
 
@@ -232,7 +242,10 @@ const ctx = callerContext({
   identity: { tenantId: 'acme', byUserId: 'alice' },
 });
 
-console.log('rule-actionable commands:', ruleActions(catalog).map((entry) => entry.name));
+console.log(
+  'rule-actionable commands:',
+  ruleActions(catalog).map((entry) => entry.name),
+);
 
 const big = '00000000-0000-4000-8000-00000000b16e';
 const small = '00000000-0000-4000-8000-000000005a11';
@@ -265,7 +278,9 @@ console.log('marking BIG invoice overdue once more — the fire-once rule is gon
 await commandBus.send(new MarkOverdueCommand({ invoiceId: big, totalCents: 900_00 }), ctx);
 console.log(
   'managed rule status:',
-  (await queryBus.send(new managed.messages.GetRuleQuery({ ruleId: escalation.id }), ctx))._unsafeUnwrap().status,
+  (
+    await queryBus.send(new managed.messages.GetRuleQuery({ ruleId: escalation.id }), ctx)
+  )._unsafeUnwrap().status,
 );
 
 // ── 6. The receipts: every verdict with its working, then the causal chain ──
@@ -275,7 +290,9 @@ for (const record of evaluations) {
     .map((check) => `${check.fact} ${check.op} ${String(check.expected)} → ${check.passed}`)
     .join(', ');
   const outcomes = record.dispatched.map((d) => `${d.command}=${d.outcome}`).join(', ') || '—';
-  console.log(`  ${record.rule.name}  matched=${record.matched}  [${working}]  actions: ${outcomes}`);
+  console.log(
+    `  ${record.rule.name}  matched=${record.matched}  [${working}]  actions: ${outcomes}`,
+  );
 }
 
 console.log('\nevent log (actor · hop · causation):');

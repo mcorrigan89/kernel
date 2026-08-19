@@ -10,7 +10,15 @@ import {
   QueryBus,
   type CallerContext,
 } from '../index.js';
-import { agentTools, describeWithResultFields, executeEntry, toolNameFor, visibleEntries , anthropicTools, TOOL_DISCIPLINE_PROMPT } from './index.js';
+import {
+  agentTools,
+  describeWithResultFields,
+  executeEntry,
+  toolNameFor,
+  visibleEntries,
+  anthropicTools,
+  TOOL_DISCIPLINE_PROMPT,
+} from './index.js';
 
 const identity = z.object({ orgId: z.uuid() });
 const { command, query } = createMessageKit(identity);
@@ -82,15 +90,25 @@ function setup() {
       return ok({ id: msg.payload.invoiceId, balanceDueCents: 0 });
     },
   }));
-  commandBus.register(HiddenCommand, () => ({ async handle() { return ok(null as never); } }));
-  queryBus.register(ListQuery, () => ({ async handle() { return ok([]); } }));
+  commandBus.register(HiddenCommand, () => ({
+    async handle() {
+      return ok(null as never);
+    },
+  }));
+  queryBus.register(ListQuery, () => ({
+    async handle() {
+      return ok([]);
+    },
+  }));
   return { catalog, commandBus, queryBus, deps: { catalog, commandBus, queryBus } };
 }
 
 describe('visibleEntries — presentation-layer filtering', () => {
   it('shows only exposed entries within the caller grants', () => {
     const t = setup();
-    const names = visibleEntries(t.catalog, ctxWith(['invoices:write', 'invoices:read'])).map((e) => e.name);
+    const names = visibleEntries(t.catalog, ctxWith(['invoices:write', 'invoices:read'])).map(
+      (e) => e.name,
+    );
     expect(names).toEqual(['invoices.list', 'invoices.send']); // hidden excluded, sorted
   });
 
@@ -136,7 +154,12 @@ describe('executeEntry — the no-throw boundary', () => {
   it('success → {status success, data}', async () => {
     const t = setup();
     const out = JSON.parse(
-      await executeEntry(t.deps, t.catalog.get('invoices.send')!, { invoiceId: INVOICE }, ctxWith(['invoices:write'])),
+      await executeEntry(
+        t.deps,
+        t.catalog.get('invoices.send')!,
+        { invoiceId: INVOICE },
+        ctxWith(['invoices:write']),
+      ),
     );
     expect(out).toEqual({ status: 'success', data: { id: INVOICE, balanceDueCents: 0 } });
   });
@@ -164,14 +187,24 @@ describe('executeEntry — the no-throw boundary', () => {
   it('entitlement denial flows through the SAME envelope — filtering was never authorization', async () => {
     const t = setup();
     const out = JSON.parse(
-      await executeEntry(t.deps, t.catalog.get('invoices.send')!, { invoiceId: INVOICE }, ctxWith([])),
+      await executeEntry(
+        t.deps,
+        t.catalog.get('invoices.send')!,
+        { invoiceId: INVOICE },
+        ctxWith([]),
+      ),
     );
     // no entitlement middleware wired in this minimal setup would mean ok —
     // so wire it for this assertion
     const { EntitlementMiddleware } = await import('../index.js');
     t.commandBus.use(new EntitlementMiddleware(t.catalog));
     const denied = JSON.parse(
-      await executeEntry(t.deps, t.catalog.get('invoices.send')!, { invoiceId: INVOICE }, ctxWith([])),
+      await executeEntry(
+        t.deps,
+        t.catalog.get('invoices.send')!,
+        { invoiceId: INVOICE },
+        ctxWith([]),
+      ),
     );
     expect(out.status).toBe('success'); // pre-middleware: documents the seam
     expect(denied).toMatchObject({ status: 'error', code: 'kernel.permission_denied' });
@@ -197,12 +230,20 @@ describe('executeEntry — the no-throw boundary', () => {
   it('invalid input → the bus validation envelope, still no throw', async () => {
     const t = setup();
     const out = JSON.parse(
-      await executeEntry(t.deps, t.catalog.get('invoices.send')!, { invoiceId: 'nope' }, ctxWith(['invoices:write'])),
+      await executeEntry(
+        t.deps,
+        t.catalog.get('invoices.send')!,
+        { invoiceId: 'nope' },
+        ctxWith(['invoices:write']),
+      ),
     );
-    expect(out).toMatchObject({ status: 'error', code: 'kernel.invalid_input', kind: 'validation' });
+    expect(out).toMatchObject({
+      status: 'error',
+      code: 'kernel.invalid_input',
+      kind: 'validation',
+    });
   });
 });
-
 
 describe('the conversation-loop pieces', () => {
   it('anthropicTools pre-shapes descriptors for the SDK; run() stays the no-throw envelope', async () => {

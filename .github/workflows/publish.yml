@@ -5,10 +5,13 @@
 #   git tag v0.2.0 && git push --tags          # CLI
 #   GitHub UI → Releases → new release + tag   # browser
 #
-# The workflow stamps package.json from the tag before publishing — the
-# repo's committed version stays a 0.0.0-dev placeholder on purpose, so
-# there is exactly ONE place a version is ever stated. The tarball ships
-# PREBUILT (prepare runs at pack); GITHUB_TOKEN is all the auth needed.
+# The verify job REUSES the entire CI workflow (lint, typecheck across the
+# workspace, tests, templates, scaffold smoke, example runs, consumer +
+# declaration-emit smokes, on the full node matrix) — the release gate and
+# the main-branch gate are one definition, so they cannot drift. Publish
+# stamps package.json from the tag (the repo's committed version stays a
+# 0.0.0-dev placeholder) and ships the prebuilt tarball; GITHUB_TOKEN is all
+# the auth needed.
 name: Publish
 
 on:
@@ -20,7 +23,11 @@ permissions:
   packages: write
 
 jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+
   publish:
+    needs: verify
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,13 +49,6 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           echo "publishing version $VERSION from tag $GITHUB_REF_NAME"
           npm pkg set version="$VERSION"
-
-      - name: Gates (typecheck, tests, templates)
-        run: |
-          pnpm check-types
-          pnpm test
-          pnpm build
-          pnpm check-templates
 
       - name: Publish to GitHub Packages
         run: pnpm publish --no-git-checks

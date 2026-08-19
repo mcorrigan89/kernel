@@ -13,18 +13,18 @@ A `Catalog` holds every operation's metadata (name, schemas, permission).
 
 ## Entry points
 
-| Import | Gives you |
-| --- | --- |
-| `@mcorrigan89/kernel` | everything core: buses, catalog, middleware, entities, errors, modules, adapters |
-| `@mcorrigan89/kernel/actors` | the five-actor preset (`user`/`agent`/`rule`/`system`/`seed`) — a side-effect import |
-| `@mcorrigan89/kernel/registry` | the `ActorRegistry` declaration site — the ONLY correct augmentation target for custom vocabularies |
-| `@mcorrigan89/kernel/agent` | `agentTools`, `executeEntry`, `anthropicTools`, `TOOL_DISCIPLINE_PROMPT` — the grants-filtered tool inventory + the SDK adapter and prompt for conversation loops |
-| `@mcorrigan89/kernel/mcp` | `mcpTools`, `handleMcpToolCall` — the same inventory, MCP-shaped |
-| `@mcorrigan89/kernel/rules` | governed automations: evaluator + typed fact registries (pure, browser-safe), `AutomationEngine`, and the packaged `rulesModule` |
-| `@mcorrigan89/kernel/audit` | the packaged audit domain: `auditModule` (list + explain over the event log), readers |
-| `@mcorrigan89/kernel/event-sourcing` | opt-in per-aggregate ES: `EventSourcedEntity`, `applies` fold, repository, snapshots, checkpoints |
-| `@mcorrigan89/kernel/projections` | rebuildable read models: `defineProjection`, `ProjectionRunner` |
-| `@mcorrigan89/kernel/testing` | `makeCtx`, `grantsFor`, `captureEventBus` — spec helpers |
+| Import                               | Gives you                                                                                                                                                         |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@mcorrigan89/kernel`                | everything core: buses, catalog, middleware, entities, errors, modules, adapters                                                                                  |
+| `@mcorrigan89/kernel/actors`         | the five-actor preset (`user`/`agent`/`rule`/`system`/`seed`) — a side-effect import                                                                              |
+| `@mcorrigan89/kernel/registry`       | the `ActorRegistry` declaration site — the ONLY correct augmentation target for custom vocabularies                                                               |
+| `@mcorrigan89/kernel/agent`          | `agentTools`, `executeEntry`, `anthropicTools`, `TOOL_DISCIPLINE_PROMPT` — the grants-filtered tool inventory + the SDK adapter and prompt for conversation loops |
+| `@mcorrigan89/kernel/mcp`            | `mcpTools`, `handleMcpToolCall` — the same inventory, MCP-shaped                                                                                                  |
+| `@mcorrigan89/kernel/rules`          | governed automations: evaluator + typed fact registries (pure, browser-safe), `AutomationEngine`, and the packaged `rulesModule`                                  |
+| `@mcorrigan89/kernel/audit`          | the packaged audit domain: `auditModule` (list + explain over the event log), readers                                                                             |
+| `@mcorrigan89/kernel/event-sourcing` | opt-in per-aggregate ES: `EventSourcedEntity`, `applies` fold, repository, snapshots, checkpoints                                                                 |
+| `@mcorrigan89/kernel/projections`    | rebuildable read models: `defineProjection`, `ProjectionRunner`                                                                                                   |
+| `@mcorrigan89/kernel/testing`        | `makeCtx`, `grantsFor`, `captureEventBus` — spec helpers                                                                                                          |
 
 ## Rules — do not violate these
 
@@ -47,7 +47,7 @@ A `Catalog` holds every operation's metadata (name, schemas, permission).
    module wiring. Duplicates throw at startup — that's intended.
 7. **Registration is an explicit CALL, never a module side effect.** Each
    domain exports one `defineModule<Deps>('name', (m) => { m.command(...);
-   m.query(...); m.on(Event, 'subscriber-name', ...); })` value; the
+m.query(...); m.on(Event, 'subscriber-name', ...); })` value; the
    composition root calls `composeModules(buses, deps, [modules])` before
    anything dispatches. Side-effect imports (`import './handlers.js'`)
    register in module-evaluation order — reorder an import and you get "No
@@ -63,8 +63,8 @@ A `Catalog` holds every operation's metadata (name, schemas, permission).
    subpath — never a root augmentation.** Either
    `import '@mcorrigan89/kernel/actors'` once, anywhere in the build graph,
    or `declare module '@mcorrigan89/kernel/registry' { interface
-   ActorRegistry {...} }` for a custom vocabulary. `declare module
-   '@mcorrigan89/kernel' { ... }` **does not work** — see the actor entry
+ActorRegistry {...} }` for a custom vocabulary. `declare module
+'@mcorrigan89/kernel' { ... }` **does not work** — see the actor entry
    under "Errors you may hit".
 
 ## Idioms — copy these shapes
@@ -73,13 +73,13 @@ Define an operation (the app has ONE message kit; find and reuse it):
 
 ```ts
 export class SendInvoiceCommand extends command({
-  name: 'invoices.send',            // dotted, stable — the routing + audit id
-  module: 'billing',                // entitlement key (org-level feature gate)
-  permission: 'invoices:write',     // role permission
+  name: 'invoices.send', // dotted, stable — the routing + audit id
+  module: 'billing', // entitlement key (org-level feature gate)
+  permission: 'invoices:write', // role permission
   description: 'Send a draft invoice. Call only when the user confirms.',
-  input: z.object({ invoiceId: z.uuid() }),  // wire schema — NO identity fields
-  output: invoiceDTO,               // success shape; derives the Result type
-  agent: { expose: true },          // opt-in visibility to agent surfaces
+  input: z.object({ invoiceId: z.uuid() }), // wire schema — NO identity fields
+  output: invoiceDTO, // success shape; derives the Result type
+  agent: { expose: true }, // opt-in visibility to agent surfaces
 }) {}
 ```
 
@@ -90,7 +90,7 @@ export const invoicesModule = defineModule<AppDeps>('invoices', (m) => {
   m.command(SendInvoiceCommand, (deps) => new SendInvoiceHandler(deps));
   m.query(GetInvoiceQuery, (deps) => new GetInvoiceHandler(deps));
   m.on(InvoiceSentEvent, 'receipt-issuer', (deps) => receiptIssuer(deps));
-  m.onAll('audit-sink', (deps) => auditSink(deps));   // wildcard: every event
+  m.onAll('audit-sink', (deps) => auditSink(deps)); // wildcard: every event
 });
 
 // composition root, once, before anything dispatches:
@@ -102,10 +102,10 @@ Handler (result type is inferred from `output` — don't re-declare it):
 ```ts
 class SendInvoiceHandler {
   async handle(msg: InstanceType<typeof SendInvoiceCommand>) {
-    const { invoiceId, /* identity fields present here */ } = msg.payload;
-    const found = await repo.byId(invoiceId);          // uses getClient inside
+    const { invoiceId /* identity fields present here */ } = msg.payload;
+    const found = await repo.byId(invoiceId); // uses getClient inside
     if (found.isErr()) return err(found.error);
-    const done = found.value.send();                    // entity enforces rules
+    const done = found.value.send(); // entity enforces rules
     if (done.isErr()) return err(done.error);
     await repo.save(found.value);
     await eventBus.publish(found.value.publishEvents());
@@ -130,8 +130,8 @@ Errors — three audiences, always all three:
 
 ```ts
 export class InvoiceAlreadySent extends DomainError {
-  readonly code = 'invoices.already_sent';   // stable, dotted, machine-read
-  readonly kind = 'conflict' as const;       // → HTTP status + default agent guidance
+  readonly code = 'invoices.already_sent'; // stable, dotted, machine-read
+  readonly kind = 'conflict' as const; // → HTTP status + default agent guidance
   readonly userMessage = 'This invoice has already been sent.'; // human-safe
   // override get agentGuidance() only when the default per-kind text is not enough
 }
@@ -142,11 +142,11 @@ Specs — use the shipped helpers instead of hand-rolling context and buses:
 ```ts
 import { captureEventBus, grantsFor, makeCtx } from '@mcorrigan89/kernel/testing';
 
-const events = captureEventBus();            // records instead of persisting
+const events = captureEventBus(); // records instead of persisting
 const ctx = makeCtx({
   actor: { type: 'user', userId: 'u1' },
   identity: { tenantId: 't1', byUserId: 'u1' },
-  grants: grantsFor(catalog),                // every module/permission in the catalog
+  grants: grantsFor(catalog), // every module/permission in the catalog
 });
 // …dispatch, then assert on events.published / events.delivered
 ```
@@ -187,15 +187,15 @@ snapshots are ignored and replay rebuilds them.
 
 Pick by what the caller should DO next, not by where the failure came from:
 
-| kind | Meaning | Guidance encoded |
-| --- | --- | --- |
-| `validation` | input malformed | fix the named field, retry once |
-| `not_found` | referent doesn't exist | verify the id with a query first |
-| `conflict` | valid input, state disagrees | do NOT retry same input; ask the user |
-| `permission` | role doesn't allow it | do not retry |
-| `entitlement` | org/plan doesn't include it | do not retry |
-| `transient` | timing/infrastructure | retry once, then stop |
-| `internal` | our bug | nothing the caller can do |
+| kind          | Meaning                      | Guidance encoded                      |
+| ------------- | ---------------------------- | ------------------------------------- |
+| `validation`  | input malformed              | fix the named field, retry once       |
+| `not_found`   | referent doesn't exist       | verify the id with a query first      |
+| `conflict`    | valid input, state disagrees | do NOT retry same input; ask the user |
+| `permission`  | role doesn't allow it        | do not retry                          |
+| `entitlement` | org/plan doesn't include it  | do not retry                          |
+| `transient`   | timing/infrastructure        | retry once, then stop                 |
+| `internal`    | our bug                      | nothing the caller can do             |
 
 Getting this wrong makes models flail (retrying a `conflict`) or give up too
 early (treating a `transient` as fatal). `DEFAULT_GUIDANCE[kind]` is the text.
@@ -237,12 +237,12 @@ not remove them.
   once. Look for an existing one before adding.
 - **`Type '"user"' is not assignable to type '"agent"'`** (or any actor type
   rejected in favor of a smaller set) → someone wrote `declare module
-  '@mcorrigan89/kernel' { interface ActorRegistry {...} }`. That is a SILENT
+'@mcorrigan89/kernel' { interface ActorRegistry {...} }`. That is a SILENT
   NO-OP: `ActorRegistry` is declared in the package's internal context module
   and only re-exported from the root, so augmenting the root creates a new,
   unrelated interface and your actor types never merge. Target the
   declaration site instead: `declare module '@mcorrigan89/kernel/registry'
-  { interface ActorRegistry {...} }`. It compiles, so the
+{ interface ActorRegistry {...} }`. It compiles, so the
   only symptom is the confusing mismatch above — the surviving types are
   whatever the preset or `/agent` (which augments correctly, internally)
   contributed. Delete the block and import the preset. A custom vocabulary is
@@ -269,7 +269,7 @@ not remove them.
   rules are data (`ruleSchema`), actions must be cataloged commands in the
   `ruleActions(catalog)` vocabulary — mark commands whose inputs are
   unknowable at authoring time with `agent: { expose: true, ruleAction:
-  false }`. Never dispatch from a rule outside the engine; never raise the
+false }`. Never dispatch from a rule outside the engine; never raise the
   hop cap to "fix" a stopped chain — the chain stopping IS the protection.
   If the app wires `rulesModule`, manage rules ONLY through its messages
   (`rules.create`/`rules.update`/`rules.set_status` — never write the rule
@@ -315,7 +315,7 @@ not remove them.
 
 - Subscribers REQUIRE a stable `{ name }` — never rename one casually
   (pending deliveries for the old name will dead-letter). `m.on(Event, name,
-  ...)` supplies it; the in-memory bus ignores it, so modules stay portable.
+...)` supplies it; the in-memory bus ignores it, so modules stay portable.
 - Delivery is at-least-once: subscriber logic must tolerate redelivery. For
   command-dispatching subscribers this is automatic when the
   IdempotencyMiddleware is wired (causation-derived keys).

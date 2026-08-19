@@ -2,11 +2,7 @@
 // Prisma: the runner adapts $transaction; you write the ~10-line event-log
 // writer against your schema (an EventLog model with eventType/payload/
 // actor/hop/causationEventId columns).
-import {
-  createTxStorage,
-  prismaTransactions,
-  type EventLogWriter,
-} from '@mcorrigan89/kernel';
+import { createTxStorage, prismaTransactions, type EventLogWriter } from '@mcorrigan89/kernel';
 
 // TODO: import { PrismaClient } from '@prisma/client'; const prisma = new PrismaClient();
 type PrismaLike = Parameters<typeof prismaTransactions>[0];

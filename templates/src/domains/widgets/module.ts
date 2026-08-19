@@ -8,7 +8,10 @@ import { WidgetArchivedEvent } from './events.js';
 import { ArchiveWidgetCommand, archiveWidgetHandler } from './operations/archive-widget.js';
 import { CreateWidgetCommand, createWidgetHandler } from './operations/create-widget.js';
 import { GetWidgetQuery, getWidgetHandler } from './operations/get-widget.js';
-import { RecordWidgetAuditCommand, recordWidgetAuditHandler } from './operations/record-widget-audit.js';
+import {
+  RecordWidgetAuditCommand,
+  recordWidgetAuditHandler,
+} from './operations/record-widget-audit.js';
 import { widgetAuditor } from './reactions/widget-auditor.js';
 
 export const widgetsModule = defineModule<AppDeps>('widgets', (m) => {
