@@ -91,12 +91,21 @@ This app is built on the `@mcorrigan89/kernel` CQRS kernel.
 Read node_modules/@mcorrigan89/kernel/AGENTS.md before adding or changing operations.
 ```
 
-## A complete example
+## Complete examples
 
-[`examples/invoices`](./examples/invoices/src/main.ts) is the whole
-architecture in one runnable file — custom actor vocabulary, entity + events,
-the onion, transactional event log, a reactive subscriber, and the agent tool
-inventory. `pnpm --filter example-invoices start` prints the causal chain.
+Three runnable single-file apps, each `pnpm --filter <name> start`:
+
+- [`examples/invoices`](./examples/invoices/src/main.ts) — the whole core
+  architecture: custom actor vocabulary, entity + events, the onion,
+  transactional event log, a reactive subscriber, the agent tool inventory.
+- [`examples/automations`](./examples/automations/src/main.ts) — rules WITH
+  the kernel: a declarative rule reacts to an event and dispatches a
+  cataloged command through the full onion — the log shows the rule actor at
+  hop 1 with causation, and every evaluation prints with its working.
+- [`examples/rules-only`](./examples/rules-only/src/main.ts) — the PURE
+  rules layer standing alone: authoring validation, dry-run verdicts with
+  explanation trails, fail-closed semantics. No buses — the same zod-only
+  code a browser rule-builder runs for live preview.
 
 ## Scaffolding: `kernel init` / `kernel add domain`
 
@@ -421,6 +430,71 @@ Importing `/agent` augments the ActorRegistry with the `agent` actor — the
 vocabulary arrives exactly when the code that needs it does. Failures reach
 the model as `{code, kind, user_message, guidance, retryable}`; unexpected
 crashes are sanitized (full detail to your logger, never into model context).
+
+## The rules surface: governed automations
+
+`@mcorrigan89/kernel/rules` is the fourth derived surface (web API, agent,
+MCP, and this) running off the same catalog. Rules are DATA — a zod-validated
+JSON AST, not code — so a builder UI or an LLM authors a document, never a
+program:
+
+```ts
+import { AutomationEngine, defineFacts, ruleActions, rulesFrom } from '@mcorrigan89/kernel/rules';
+
+// the fact vocabulary, declared once — autocomplete + compile checking for
+// hardcoded rules, descriptors for builder UIs and agent prompts
+const invoiceFacts = defineFacts({
+  'event.totalCents': { type: 'number', label: 'Overdue amount', description: 'From the trigger, in cents' },
+});
+
+// a rule: conditions + cataloged-command actions. `fact:` autocompletes,
+// `op:` narrows to the fact's type, a mismatched value is a compile error.
+// (Stored/LLM-authored rules validate through ruleSchema instead — same AST.)
+const policyRules = rulesFrom(invoiceFacts, [
+  { id: 'remind-large', name: 'remind on large overdue',
+    definition: {
+      conditions: { all: [{ fact: 'event.totalCents', op: '>', value: 5000 }] },
+      actions: [{ command: 'invoices.send_reminder', input: { note: 'auto' } }] } },
+]);
+
+const engine = new AutomationEngine({
+  commandBus, catalog, logger,
+  store:     { rulesFor: (event, meta) => loadEnabledRules(event) },   // YOUR persistence + scoping
+  facts:     { resolve: (ctx, event) => factsFor(ctx, event) },        // YOUR vocabulary, via the query bus
+  authority: async (rule) => ({ grants: orgGrants, identity: systemIdentity }), // what rules act WITH
+  inputFromEvent: (event) => ({ invoiceId: event.data['invoiceId'] }), // defaults under action.input
+  onEvaluation: (record) => saveEvaluation(record),  // telemetry: every verdict + its working
+  onFiredOnce: (rule, ctx) => disableRule(rule, ctx), // fire-once rules complete themselves
+});
+// wire it like any subscriber:
+m.onAll('automation-engine', (d) => d.engine);
+```
+
+What the kernel coupling buys — the things a generic rules library can't:
+actions are **cataloged commands only** (`ruleActions(catalog)` is the
+authoring vocabulary — agent-exposed commands minus `agent.ruleAction:
+false` — and the engine enforces it AGAIN at dispatch); every dispatch
+passes the full onion as `actor: {type:'rule', ruleId}` with hop+1 and
+causation (audited and loop-capped by construction); rules never react to
+rule-caused events (one-directional chains, hop cap as the backstop); a
+stored rule that no longer parses is skipped and reported, never a crash.
+
+The typed registry serves rules from EITHER source: hardcoded
+policy-as-code gets the compile-time layer shown above (note that a bare
+`RuleLike[]` annotation checks nothing — `definition` is deliberately
+`unknown`, so always author through `rulesFrom` or a `ConditionOf<typeof
+facts>` annotation), while stored/LLM-authored rules are documents gated by
+`ruleSchema` at authoring time and parsed defensively at fire time.
+`factDescriptors(facts)` renders the same registry for builder dropdowns and
+agent prompts. The engine can't tell the sources apart — a RuleStore can
+serve a `const` array, a database, or both merged.
+
+The layering matters for the browser: `conditions.ts`/`rule.ts` (the AST,
+the evaluator, the rule schemas) import **zod only** — the same evaluator
+that fires automations server-side drives live rule-preview in a builder UI.
+The evaluator is deterministic and fails closed: a missing fact fails every
+operator, including `!=` — a fact with no answer must never waive a check —
+and the per-check trail makes every verdict explainable in a dry run.
 
 ## Testing helpers
 

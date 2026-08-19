@@ -64,6 +64,10 @@
       "types": "./dist/projections/index.d.ts",
       "default": "./dist/projections/index.js"
     },
+    "./rules": {
+      "types": "./dist/rules/index.d.ts",
+      "default": "./dist/rules/index.js"
+    },
     "./actors": {
       "types": "./dist/actors.d.ts",
       "default": "./dist/actors.js"

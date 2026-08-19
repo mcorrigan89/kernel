@@ -1,0 +1,17 @@
+{
+  "name": "example-automations",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/main.ts",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mcorrigan89/kernel": "workspace:*",
+    "neverthrow": "^8.2.0",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

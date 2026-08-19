@@ -251,6 +251,18 @@ not remove them.
 - **`Err(kernel.module_not_enabled)` / `Err(kernel.permission_denied)`** →
   the caller's `grants` lack the message's `module`/`permission`. This is
   entitlement working; do not weaken metadata to make a call pass.
+- **Automations** (only if the app wires `@mcorrigan89/kernel/rules`):
+  rules are data (`ruleSchema`), actions must be cataloged commands in the
+  `ruleActions(catalog)` vocabulary — mark commands whose inputs are
+  unknowable at authoring time with `agent: { expose: true, ruleAction:
+  false }`. Never dispatch from a rule outside the engine; never raise the
+  hop cap to "fix" a stopped chain — the chain stopping IS the protection.
+  HARDCODED rules must be authored via `rulesFrom(facts, [...])` against the
+  app's `defineFacts` registry — never as a bare `RuleLike[]` literal, whose
+  `definition: unknown` typechecks anything including typo'd facts and
+  illegal ops. Look for an existing registry before defining facts; new
+  facts need label + description (they feed builder UIs and agent prompts
+  via `factDescriptors`).
 - **Read models: bus subscriber vs projection** — reactions with external
   side effects go through the event bus (`m.on(...)`, at-least-once);
   derived query tables go through `@mcorrigan89/kernel/projections`
