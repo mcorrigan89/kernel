@@ -439,13 +439,22 @@ JSON AST, not code — so a builder UI or an LLM authors a document, never a
 program:
 
 ```ts
-import { AutomationEngine, defineFacts, ruleActions, rulesFrom } from '@mcorrigan89/kernel/rules';
+import { AutomationEngine, defineFacts, factsFrom, ruleActions, rulesFrom } from '@mcorrigan89/kernel/rules';
 
 // the fact vocabulary, declared once — autocomplete + compile checking for
 // hardcoded rules, descriptors for builder UIs and agent prompts
 const invoiceFacts = defineFacts({
   'event.totalCents': { type: 'number', label: 'Overdue amount', description: 'From the trigger, in cents' },
+  'invoice.status':   { type: 'string', label: 'Status', description: 'Current invoice status' },
 });
+
+// entities conform to the registry through a typed adapter: the mapping must
+// be TOTAL (unresolved is `null`, never omitted) and correctly typed — so
+// renaming a fact breaks adapters and hardcoded rules at compile time
+const invoiceToFacts = factsFrom(invoiceFacts, (invoice: InvoiceDTO) => ({
+  'event.totalCents': null,                      // this slice comes from the trigger, not the entity
+  'invoice.status': invoice.status ?? null,
+}));
 
 // a rule: conditions + cataloged-command actions. `fact:` autocompletes,
 // `op:` narrows to the fact's type, a mismatched value is a compile error.
@@ -488,6 +497,15 @@ facts>` annotation), while stored/LLM-authored rules are documents gated by
 `factDescriptors(facts)` renders the same registry for builder dropdowns and
 agent prompts. The engine can't tell the sources apart — a RuleStore can
 serve a `const` array, a database, or both merged.
+
+The BAG side is typed too: `FactsOf<typeof facts>` makes a hand-written
+fact bag (dry-run fixtures, tests) total — every fact present, `null` for
+"could not resolve" (never omitted; the evaluator fails closed on it), and
+unregistered keys rejected — while `factsFrom(facts, map)` is the adapter
+that forces an entity/DTO to conform with the same three guarantees. Slice
+registries per source (entity facts vs `event.*` facts), spread-merge them
+for the authoring registry: `defineFacts({ ...invoiceFacts, ...eventFacts })`
+keeps all the literals.
 
 The layering matters for the browser: `conditions.ts`/`rule.ts` (the AST,
 the evaluator, the rule schemas) import **zod only** — the same evaluator

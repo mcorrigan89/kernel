@@ -10,7 +10,7 @@
 // missing here is deliberate: no dispatch, no identity, no audit trail. The
 // pure layer JUDGES; only the kernel-coupled engine ACTS.
 
-import { defineFacts, evaluate, factDescriptors, rulesFrom, ruleSchema, type Facts } from '@mcorrigan89/kernel/rules';
+import { defineFacts, evaluate, factDescriptors, factsFrom, rulesFrom, ruleSchema, type FactsOf } from '@mcorrigan89/kernel/rules';
 
 // ── 0. The typed fact registry: IDE autocomplete for hardcoded rules ────────
 // One definition drives everything: `fact:` autocompletes to these names,
@@ -58,7 +58,10 @@ const draft = ruleSchema.parse({
 console.log(`authored: "${draft.name}" on ${draft.trigger}\n`);
 
 // ── 2. Dry run: judge historical occurrences, show the working ──────────────
-const occurrences: { label: string; facts: Facts }[] = [
+// Occurrences are TYPED against the registry too (FactsOf): every fact must
+// appear (unresolved is said as `null`, never omitted), with its declared
+// type — so the dry-run fixtures can't drift from the vocabulary either.
+const occurrences: { label: string; facts: FactsOf<typeof orderFacts> }[] = [
   {
     label: 'big overnight order',
     facts: { 'order.total_cents': 250_00, 'order.shipping': 'overnight', 'order.tags': [] },
@@ -75,11 +78,29 @@ const occurrences: { label: string; facts: Facts }[] = [
     label: 'cheap overnight order',
     facts: { 'order.total_cents': 20_00, 'order.shipping': 'overnight', 'order.tags': [] },
   },
-  // the fail-closed case: the shipping fact never resolved. Note that even
-  // an `==` that WOULD have matched can't — and more importantly, a `!=`
-  // could never sneak through on a missing answer.
-  { label: 'shipping fact unresolved', facts: { 'order.total_cents': 250_00, 'order.tags': [] } },
+  // the fail-closed case: the shipping fact never resolved — `null` is the
+  // explicit "no answer". Even an `==` that WOULD have matched can't — and
+  // more importantly, a `!=` could never sneak through on a missing answer.
+  { label: 'shipping fact unresolved', facts: { 'order.total_cents': 250_00, 'order.shipping': null, 'order.tags': [] } },
 ];
+
+// In a real app the bag comes from an entity/DTO through a typed ADAPTER —
+// factsFrom forces the mapping to be total and correctly typed, so renaming
+// a fact breaks the adapter (and every hardcoded rule) at compile time:
+interface Order {
+  totalCents: number;
+  shipping?: string;
+  tags: string[];
+}
+const orderToFacts = factsFrom(orderFacts, (order: Order) => ({
+  'order.total_cents': order.totalCents,
+  'order.shipping': order.shipping ?? null,
+  'order.tags': order.tags,
+}));
+occurrences.push({
+  label: 'via the typed adapter (entity → facts)',
+  facts: orderToFacts({ totalCents: 300_00, shipping: 'overnight', tags: [] }) as FactsOf<typeof orderFacts>,
+});
 
 for (const { label, facts } of occurrences) {
   const verdict = evaluate(draft.definition.conditions, facts);

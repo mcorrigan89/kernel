@@ -38,11 +38,13 @@ export {
   asConditions,
   defineFacts,
   factDescriptors,
+  factsFrom,
   rulesFrom,
   type ConditionOf,
   type ConditionsOf,
   type FactDef,
   type FactRegistry,
+  type FactsOf,
   type FactValueType,
   type TypedRule,
 } from './facts.js';

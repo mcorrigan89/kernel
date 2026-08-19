@@ -18,7 +18,7 @@
 // Same import hygiene as the rest of the pure layer — this file imports
 // NOTHING. It is types and two passthrough functions.
 
-import type { Conditions } from './conditions.js';
+import type { Conditions, Facts } from './conditions.js';
 import type { FactDescriptor, RuleAction, RuleLike } from './rule.js';
 
 export type FactValueType = 'string' | 'number' | 'boolean' | 'string[]' | 'number[]';
@@ -109,6 +109,48 @@ export interface TypedRule<F extends FactRegistry> {
  *  stored rules are indistinguishable to the RuleStore and the engine. */
 export function rulesFrom<F extends FactRegistry>(_facts: F, rules: TypedRule<F>[]): RuleLike[] {
   return rules;
+}
+
+type FactValue<T extends FactValueType> = T extends 'string'
+  ? string
+  : T extends 'number'
+    ? number
+    : T extends 'boolean'
+      ? boolean
+      : T extends 'string[]'
+        ? string[]
+        : number[];
+
+/** The TYPED fact bag: every registered fact, with its declared type —
+ *  `| null` because "could not be resolved" is a first-class answer (the
+ *  evaluator fails closed on it). Annotating a bag with this makes the
+ *  registry total: a missing fact is a compile error (say `null`, don't
+ *  omit), a wrong type is a compile error, an unregistered key is a compile
+ *  error. Use it for dry-run occurrences and resolver outputs alike. */
+export type FactsOf<F extends FactRegistry> = {
+  [K in keyof F]: FactValue<F[K]['type']> | null;
+};
+
+/** Force a source shape (an entity, a DTO, a row) to conform to the
+ *  registry — the typed adapter at the end of fact resolution:
+ *
+ *    const orderToFacts = factsFrom(orderFacts, (order: OrderDetail) => ({
+ *      'order.total_cents': order.totalCents,          // must be number
+ *      'order.shipping':    order.shipping ?? null,    // null = unresolved
+ *      'order.tags':        order.tags,                // must be string[]
+ *    }));
+ *    // in the FactResolver: return { ...eventFacts, ...orderToFacts(order) }
+ *
+ *  The mapper must produce EVERY fact in the registry it is given (slice
+ *  registries per source and spread-merge them for the authoring registry:
+ *  defineFacts({ ...orderFacts, ...eventFacts }) keeps all the literals).
+ *  Renaming a fact then breaks every adapter and every hardcoded rule that
+ *  used it — at compile time, which is the point. */
+export function factsFrom<F extends FactRegistry, TSource>(
+  _facts: F,
+  map: (source: TSource) => FactsOf<F>,
+): (source: TSource) => Facts {
+  return (source) => map(source) as Facts;
 }
 
 /** The same registry as typed conditions, for humans and models — feed

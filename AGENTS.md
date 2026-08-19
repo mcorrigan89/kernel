@@ -262,7 +262,13 @@ not remove them.
   `definition: unknown` typechecks anything including typo'd facts and
   illegal ops. Look for an existing registry before defining facts; new
   facts need label + description (they feed builder UIs and agent prompts
-  via `factDescriptors`).
+  via `factDescriptors`). Fact BAGS are typed the same way: entity→facts
+  mappings go through `factsFrom(facts, map)` (total, typed, no extras) and
+  dry-run/test fixtures are annotated `FactsOf<typeof facts>` — an
+  unresolved fact is written as `null`, NEVER omitted (the evaluator fails
+  closed on null; an omitted key hides the unresolved state from the types).
+  Adding a fact to a registry will break its adapters until they map it —
+  that is the feature, not a nuisance.
 - **Read models: bus subscriber vs projection** — reactions with external
   side effects go through the event bus (`m.on(...)`, at-least-once);
   derived query tables go through `@mcorrigan89/kernel/projections`
