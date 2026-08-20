@@ -25,6 +25,7 @@ export {
   type MessageDef,
   type MessageInstance,
   type MessageKit,
+  type WithRequiredIdentity,
   type ResultOf,
 } from './messages.js';
 export { Catalog, type CatalogEntry } from './catalog.js';

@@ -113,6 +113,7 @@ jobs:
           export const kit = createMessageKit(z.object({ orgId: z.uuid() }));
           export class Create extends kit.command({ name: 'x.create', module: 'm', description: 'd', input: z.object({ n: z.int() }), output: z.object({ id: z.uuid() }) }) {}
           export class List extends kit.query({ name: 'x.list', module: 'm', description: 'd', input: z.object({}), output: z.array(z.object({ id: z.uuid() })) }) {}
+          export class Scoped extends kit.command({ name: 'x.scoped', module: 'm', description: 'd', input: z.object({}), output: z.object({}), identity: ['orgId'] }) {}
           export class Happened extends defineEvent<{ id: string }>('x.happened') {}
           export class Thing extends BaseEntity { constructor() { super(); } }
           TS
