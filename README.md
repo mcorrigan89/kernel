@@ -131,7 +131,7 @@ npx kernel add domain invoices           # a domain slice, repeatedly
 ```
 
 `init` writes the once-per-app layer — `init.ts` (composition root),
-`deps.ts`, `messages.ts` (the one kit), `context.ts`, `identity.ts`, `db.ts`
+`messages.ts` (the one kit), `context.ts`, `identity.ts`, `db.ts`
 (picked by `--orm memory|prisma|drizzle|pg`), and `logging.ts`. `--actors
 preset|custom` picks the five-actor import or a `/registry` augmentation to
 edit. `--demo` adds a runnable sample domain + scenario (in-memory db only).
@@ -252,13 +252,19 @@ export class SendInvoiceCommand extends command({
   agent: { expose: true },
 }) {}
 
-// the domain exports ONE wiring value; the composition root composes them
-export const billingModule = defineModule<AppDeps>('billing', (m) => {
-  m.command(SendInvoiceCommand, (deps) => new SendInvoiceHandler(deps));
-  m.on(InvoiceSentEvent, 'receipt-issuer', (deps) => receiptIssuer(deps));
-});
+// the domain ships a FACTORY taking its own typed deps; the wire callback
+// closes over them — function application is the dependency injection
+export function billingModule(deps: { db: Db; mailer: Mailer }) {
+  return defineModule('billing', (m) => {
+    m.command(SendInvoiceCommand, () => new SendInvoiceHandler(deps));
+    m.on(InvoiceSentEvent, 'receipt-issuer', () => receiptIssuer(deps));
+  });
+}
 // …in the composition root, once, before anything dispatches:
-composeModules({ commandBus, queryBus, eventBus }, deps, [billingModule, customersModule]);
+composeModules({ commandBus, queryBus, eventBus }, [
+  billingModule({ db, mailer }),
+  customers.module,
+]);
 
 // any transport:
 const result = await commandBus.send(
@@ -362,9 +368,10 @@ delivery meta hands each subscriber the event's own row id. Continuing the
 chain from a reactive subscriber is one call:
 
 ```ts
-m.on(InvoiceSentEvent, 'follow-upper', (deps) => ({
+m.on(InvoiceSentEvent, 'follow-upper', () => ({
   handle: async (event, meta) => {
     await deps.commandBus.send(
+      // deps: the module factory's closure
       new FollowUpCommand({ invoiceId: event.data.invoiceId }),
       reactionContext({
         meta, // → hop+1, causation = this event's row

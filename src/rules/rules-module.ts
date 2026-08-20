@@ -110,7 +110,7 @@ const ruleAuthoringFields = {
   once: z.boolean().default(false).describe('Disable automatically after the first matched firing'),
 };
 
-export function rulesModule<TDeps = unknown>(options: RulesModuleOptions) {
+export function rulesModule(options: RulesModuleOptions) {
   const { kit, repository, catalog } = options;
   const moduleKey = options.module ?? 'automations';
   const triggers = options.triggers?.map((ref) => (typeof ref === 'string' ? ref : ref.eventType));
@@ -245,7 +245,7 @@ export function rulesModule<TDeps = unknown>(options: RulesModuleOptions) {
     agent: { expose: true, ruleAction: false },
   }) {}
 
-  const module: KernelModule<TDeps> = defineModule<TDeps>(moduleKey, (m) => {
+  const module: KernelModule = defineModule(moduleKey, (m) => {
     // module + permissions declared by the package; role grants stay yours
     m.entitlements((registry) =>
       registry.declareModule(moduleKey).declarePermissions(readPermission, writePermission),

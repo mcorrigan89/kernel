@@ -263,33 +263,31 @@ describe('event sourcing through the full kernel (command → append → reactio
       hydrate: (id) => Account.blank(id),
     });
 
-    const accountsModule = defineModule<{ accounts: EventSourcedRepository<Account> }>(
-      'accounts',
-      (m) => {
-        m.command(DepositCommand, (d) => ({
-          async handle(msg) {
-            const account =
-              (await d.accounts.load(msg.payload.accountId)) ?? Account.open(msg.payload.accountId);
-            account.deposit(msg.payload.cents);
-            const saved = await d.accounts.save(account);
-            if (saved.isErr()) return err(saved.error);
-            return ok({ balance: account.balance });
-          },
-        }));
-        m.command(WithdrawCommand, (d) => ({
-          async handle(msg) {
-            const account = await d.accounts.load(msg.payload.accountId);
-            if (!account) return err(new InsufficientFunds('no such account'));
-            const withdrew = account.withdraw(msg.payload.cents);
-            if (withdrew.isErr()) return err(withdrew.error);
-            const saved = await d.accounts.save(account);
-            if (saved.isErr()) return err(saved.error);
-            return ok({ balance: account.balance });
-          },
-        }));
-      },
-    );
-    composeModules({ commandBus, queryBus, eventBus }, { accounts }, [accountsModule]);
+    // the factory-closure style: the wire callback closes over `accounts`
+    const accountsModule = defineModule('accounts', (m) => {
+      m.command(DepositCommand, () => ({
+        async handle(msg) {
+          const account =
+            (await accounts.load(msg.payload.accountId)) ?? Account.open(msg.payload.accountId);
+          account.deposit(msg.payload.cents);
+          const saved = await accounts.save(account);
+          if (saved.isErr()) return err(saved.error);
+          return ok({ balance: account.balance });
+        },
+      }));
+      m.command(WithdrawCommand, () => ({
+        async handle(msg) {
+          const account = await accounts.load(msg.payload.accountId);
+          if (!account) return err(new InsufficientFunds('no such account'));
+          const withdrew = account.withdraw(msg.payload.cents);
+          if (withdrew.isErr()) return err(withdrew.error);
+          const saved = await accounts.save(account);
+          if (saved.isErr()) return err(saved.error);
+          return ok({ balance: account.balance });
+        },
+      }));
+    });
+    composeModules({ commandBus, queryBus, eventBus }, [accountsModule]);
 
     const ctx: CallerContext = {
       requestId: 'r',

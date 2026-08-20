@@ -68,7 +68,6 @@ export function initApp(options: InitOptions): ScaffoldReport {
     throw new Error('--demo runs on the in-memory db; drop --demo or use --orm memory');
   }
 
-  copyTemplate('deps.ts', 'deps.ts', dir, force, report);
   copyTemplate('messages.ts', 'messages.ts', dir, force, report);
   copyTemplate('context.ts', 'context.ts', dir, force, report);
   copyTemplate('logging.ts', 'logging.ts', dir, force, report);
@@ -164,7 +163,7 @@ function copyDomainTree(
  *  instructions when the markers are gone. Never guesses at AST surgery. */
 function wireIntoInit(dir: string, domain: string, report: ScaffoldReport): void {
   const importLine = `import { ${domain}Module } from './domains/${domain}/module.js';`;
-  const composeLine = `  ${domain}Module,`;
+  const composeLine = `  ${domain}Module({ commandBus, eventBus }),`;
   const initPath = path.join(dir, 'init.ts');
 
   if (!fs.existsSync(initPath)) {

@@ -12,7 +12,6 @@ import {
   TransactionMiddleware,
 } from '@mcorrigan89/kernel';
 import { logWriter, rootClient, runner, txStorage } from './db.js';
-import type { AppDeps } from './deps.js';
 import { logger, onSubscriberError } from './logging.js';
 // kernel:module-imports (do not remove — `kernel add domain` inserts here)
 import { widgetsModule } from './domains/widgets/module.js';
@@ -34,9 +33,7 @@ commandBus.use(
 );
 queryBus.use(new LoggingMiddleware(logger), new EntitlementMiddleware(catalog));
 
-const deps: AppDeps = { commandBus, eventBus };
-
-composeModules({ commandBus, queryBus, eventBus }, deps, [
+composeModules({ commandBus, queryBus, eventBus }, [
   // kernel:modules (do not remove — `kernel add domain` inserts here)
-  widgetsModule,
+  widgetsModule({ commandBus, eventBus }),
 ]);

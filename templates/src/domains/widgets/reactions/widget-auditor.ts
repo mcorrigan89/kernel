@@ -4,12 +4,12 @@
 // the original event. The stable name ('widget-auditor' in module.ts) is the
 // delivery-tracking key a durable bus retries by.
 import { reactionContext, type EventMeta } from '@mcorrigan89/kernel';
-import type { AppDeps } from '../../../deps.js';
+import type { WidgetsDeps } from '../module.js';
 import { systemGrants, systemIdentity } from '../../../identity.js';
 import type { WidgetArchivedEvent } from '../events.js';
 import { RecordWidgetAuditCommand } from '../operations/record-widget-audit.js';
 
-export const widgetAuditor = (deps: AppDeps) => ({
+export const widgetAuditor = (deps: WidgetsDeps) => ({
   handle: (event: InstanceType<typeof WidgetArchivedEvent>, meta: EventMeta) =>
     deps.commandBus
       .send(

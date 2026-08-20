@@ -1,14 +1,35 @@
 // ═══ Modules: registration as declaration, composed in one call ═════════════
 //
-// A domain exports ONE wiring value; the composition root composes them:
+// A domain ships a FACTORY: a plain function that takes the domain's typed
+// dependencies, builds its services, and returns its module (plus any seams
+// sibling domains consume). Handler factories CLOSE OVER those locals —
+// function application is the dependency injection, checked by the compiler:
 //
-//   export const invoicesModule = defineModule<AppDeps>('invoices', (m) => {
-//     m.command(SendInvoiceCommand, (d) => new SendInvoiceHandler(d));
-//     m.query(GetInvoiceQuery, (d) => new GetInvoiceHandler(d));
-//     m.on(InvoiceSentEvent, 'receipt-issuer', (d) => receiptIssuer(d));
-//   });
+//   export function invoicesModule(deps: { db: Db; mailer: Mailer }) {
+//     const repository = new InvoiceRepository(deps.db);
+//     return {
+//       module: defineModule('invoices', (m) => {
+//         m.command(SendInvoiceCommand, () => new SendInvoiceHandler(repository, deps.mailer));
+//         m.query(GetInvoiceQuery, () => new GetInvoiceHandler(repository));
+//         m.on(InvoiceSentEvent, 'receipt-issuer', () => receiptIssuer(deps.mailer));
+//       }),
+//       repository, // a seam a sibling domain's factory can take as an argument
+//     };
+//   }
 //
-//   composeModules({ commandBus, queryBus, eventBus }, deps, [invoicesModule]);
+//   const invoices = invoicesModule({ db, mailer });
+//   composeModules({ commandBus, queryBus, eventBus }, [invoices.module]);
+//
+// There is deliberately NO shared deps bag and NO container:
+//   · a bag is a god-object every module compiles against — deleting one
+//     capability's dependency breaks modules that never used it; factory
+//     arguments keep each module's dependency surface exactly its own
+//   · a bag is built BEFORE modules run, so it cannot express what factories
+//     do naturally: one module PRODUCING a seam another consumes
+//   · a container trades compile-time wiring errors for runtime resolution
+//     errors — the buses already are the app's container (message = token,
+//     register = bind, compose = the module step, boot cross-check = the
+//     validation), constructed the moment something needs a second one
 //
 // Why this shape and not the alternatives:
 //   · registration stays an EXPLICIT CALL with visible order (side-effect
@@ -17,7 +38,7 @@
 //   · subscriptions live WITH their domain and carry the stable name the
 //     durable bus requires — the same m.on() works on both buses
 //   · handler factories stay lazy (constructed on first dispatch), deps are
-//     typed once, and wiring mistakes are compile errors
+//     typed at the factory boundary, and wiring mistakes are compile errors
 //   · no magic: no decorators (which are side-effect imports in costume), no
 //     filesystem scanning — the composition root still imports one value per
 //     domain, because in JS something must.
@@ -32,27 +53,28 @@ import type { MessageClass } from './messages.js';
 
 type ResultOfMessage<C extends MessageClass> = NonNullable<InstanceType<C>['_result']>;
 
-/** What a module's build function wires against. Factories receive the
- *  app-wide deps and run lazily — a handler is constructed on first
- *  dispatch, a subscriber at compose time (it must exist to subscribe). */
-export interface ModuleWiring<TDeps> {
+/** What a module's build function wires against. Factories close over the
+ *  module factory's dependencies and run lazily — a handler is constructed
+ *  on first dispatch, a subscriber at compose time (it must exist to
+ *  subscribe). */
+export interface ModuleWiring {
   command<C extends MessageClass & { messageKind: 'command' }>(
     ctor: C,
-    factory: (deps: TDeps) => IMessageHandler<InstanceType<C>, ResultOfMessage<C>>,
+    factory: () => IMessageHandler<InstanceType<C>, ResultOfMessage<C>>,
   ): void;
   query<C extends MessageClass & { messageKind: 'query' }>(
     ctor: C,
-    factory: (deps: TDeps) => IMessageHandler<InstanceType<C>, ResultOfMessage<C>>,
+    factory: () => IMessageHandler<InstanceType<C>, ResultOfMessage<C>>,
   ): void;
   /** subscribe with the stable name the durable bus tracks deliveries by —
    *  the in-memory bus ignores it, so modules are portable across both */
   on<TEvent extends DomainEventLike>(
     event: EventClass<TEvent>,
     name: string,
-    factory: (deps: TDeps) => IEventHandler<TEvent>,
+    factory: () => IEventHandler<TEvent>,
   ): void;
   /** wildcard subscription (engines that filter themselves) */
-  onAll(name: string, factory: (deps: TDeps) => IEventHandler): void;
+  onAll(name: string, factory: () => IEventHandler): void;
   /** one-line human descriptions of THIS domain's events, for audit
    *  surfaces. Registered iff the composition provides a summarizer
    *  registry; silently dropped otherwise (presentation data — a module
@@ -78,27 +100,24 @@ export interface ModuleBuses {
   catalog?: Catalog | undefined;
 }
 
-export interface KernelModule<TDeps> {
+export interface KernelModule {
   readonly name: string;
-  wire(buses: ModuleBuses, deps: TDeps): void;
+  wire(buses: ModuleBuses): void;
 }
 
-export function defineModule<TDeps>(
-  name: string,
-  build: (m: ModuleWiring<TDeps>) => void,
-): KernelModule<TDeps> {
+export function defineModule(name: string, build: (m: ModuleWiring) => void): KernelModule {
   return {
     name,
-    wire(buses, deps) {
-      const wiring: ModuleWiring<TDeps> = {
+    wire(buses) {
+      const wiring: ModuleWiring = {
         command: (ctor, factory) =>
-          buses.commandBus.register(ctor, () => factory(deps) as IMessageHandler<never, unknown>),
+          buses.commandBus.register(ctor, () => factory() as IMessageHandler<never, unknown>),
         query: (ctor, factory) =>
-          buses.queryBus.register(ctor, () => factory(deps) as IMessageHandler<never, unknown>),
+          buses.queryBus.register(ctor, () => factory() as IMessageHandler<never, unknown>),
         on: (event, subscriberName, factory) =>
-          buses.eventBus.subscribe(event, factory(deps), { name: subscriberName }),
+          buses.eventBus.subscribe(event, factory(), { name: subscriberName }),
         onAll: (subscriberName, factory) =>
-          buses.eventBus.subscribeAll(factory(deps), { name: subscriberName }),
+          buses.eventBus.subscribeAll(factory(), { name: subscriberName }),
         summaries: (map) => buses.summaries?.register(map),
         entitlements: (declare) => {
           if (buses.entitlements) declare(buses.entitlements);
@@ -120,18 +139,14 @@ export function defineModule<TDeps>(
 /** The composition root's one call: wire every module, in the order given,
  *  before anything dispatches. Duplicate module names throw — two modules
  *  claiming one name is a wiring bug, not a merge. */
-export function composeModules<TDeps>(
-  buses: ModuleBuses,
-  deps: TDeps,
-  modules: KernelModule<TDeps>[],
-): void {
+export function composeModules(buses: ModuleBuses, modules: KernelModule[]): void {
   const seen = new Set<string>();
   for (const mod of modules) {
     if (seen.has(mod.name)) {
       throw new Error(`composeModules: duplicate module name '${mod.name}'`);
     }
     seen.add(mod.name);
-    mod.wire(buses, deps);
+    mod.wire(buses);
   }
 
   // the authority cross-check: a message referencing an undeclared

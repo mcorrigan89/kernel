@@ -3,7 +3,7 @@
 // event-log rows, deliveries.
 import { err, ok } from 'neverthrow';
 import { z } from 'zod';
-import type { AppDeps } from '../../../deps.js';
+import type { WidgetsDeps } from '../module.js';
 import { command } from '../../../messages.js';
 import { toDTO, widgetDTO } from '../dto.js';
 import { Widget } from '../entities/widget.js';
@@ -20,7 +20,7 @@ export class ArchiveWidgetCommand extends command({
   agent: { expose: true },
 }) {}
 
-export const archiveWidgetHandler = (deps: AppDeps) => ({
+export const archiveWidgetHandler = (deps: WidgetsDeps) => ({
   async handle(msg: InstanceType<typeof ArchiveWidgetCommand>) {
     const row = findWidgetRow(msg.payload.widgetId);
     if (!row) return err(new WidgetNotFound(`widget ${msg.payload.widgetId} not found`));

@@ -68,7 +68,7 @@ function setup(overrides?: Partial<Parameters<typeof rulesModule>[0]>) {
     triggers: [InvoiceOverdueEvent],
     ...overrides,
   });
-  composeModules(buses, {}, [rules.module]);
+  composeModules(buses, [rules.module]);
 
   const ctx: CallerContext = {
     requestId: 'r',
@@ -264,9 +264,7 @@ describe('rulesModule — the packaged rule-management domain', () => {
   it('calling the factory twice trips duplicate protection; names/permissions are overridable', () => {
     const t = setup();
     const again = rulesModule({ kit: t.kit, repository: t.repository });
-    expect(() => composeModules(t.buses, {}, [again.module])).toThrow(
-      /already registered|duplicate/,
-    );
+    expect(() => composeModules(t.buses, [again.module])).toThrow(/already registered|duplicate/);
 
     const custom = setup({
       module: 'workflows',
@@ -342,7 +340,7 @@ describe('rulesModule — edges', () => {
       eventBus: captureEventBus() as IEventBus,
     };
     const bare = rulesModule({ kit, repository: memoryRuleRepository() }); // no catalog/facts/triggers
-    composeModules(buses, {}, [bare.module]);
+    composeModules(buses, [bare.module]);
     const ctx: CallerContext = {
       requestId: 'r',
       transport: 'test',

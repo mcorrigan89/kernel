@@ -2,7 +2,7 @@
 // agent tool) and its handler, together — they change together.
 import { ok } from 'neverthrow';
 import { z } from 'zod';
-import type { AppDeps } from '../../../deps.js';
+import type { WidgetsDeps } from '../module.js';
 import { command } from '../../../messages.js';
 import { toDTO, widgetDTO } from '../dto.js';
 import { Widget } from '../entities/widget.js';
@@ -18,7 +18,7 @@ export class CreateWidgetCommand extends command({
   agent: { expose: true },
 }) {}
 
-export const createWidgetHandler = (deps: AppDeps) => ({
+export const createWidgetHandler = (deps: WidgetsDeps) => ({
   async handle(msg: InstanceType<typeof CreateWidgetCommand>) {
     const widget = Widget.create(msg.payload.title); // the entity raises the event
     saveWidget(widget);

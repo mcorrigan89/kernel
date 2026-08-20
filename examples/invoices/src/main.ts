@@ -243,12 +243,7 @@ const toDTO = (invoice: Invoice) => ({
   sent: invoice.sent,
 });
 
-interface Deps {
-  commandBus: CommandBus; // for the reactive subscriber's dispatch
-  registry: EntitlementRegistry; // the reaction resolves its authority from it
-}
-
-const billingModule = defineModule<Deps>('billing', (m) => {
+const billingModule = defineModule('billing', (m) => {
   m.command(CreateInvoiceCommand, () => ({
     async handle(msg) {
       const invoice = Invoice.create(msg.payload.amountCents);
@@ -296,17 +291,17 @@ const billingModule = defineModule<Deps>('billing', (m) => {
 
   // the reactive subscriber lives WITH its domain and carries the stable
   // name a durable bus would track deliveries by
-  m.on(InvoiceSentEvent, 'receipt-issuer', (deps) => ({
+  m.on(InvoiceSentEvent, 'receipt-issuer', () => ({
     handle: (event, meta) =>
-      deps.commandBus
+      commandBus
         .send(
           new IssueReceiptCommand({ invoiceId: event.data.invoiceId }),
           reactionContext({
             meta, // → hop+1, causation = the invoices.sent row
             actor: { type: 'system', name: 'receipt-issuer' },
             grants: {
-              modules: new Set(deps.registry.modules),
-              permissions: deps.registry.permissionsFor('admin'), // org-level authority
+              modules: new Set(registry.modules),
+              permissions: registry.permissionsFor('admin'), // org-level authority
             },
             identity: { tenantId: 'acme', byUserId: 'system' },
           }),
@@ -341,11 +336,10 @@ const audit = auditModule({ kit, reader: auditReader });
 // ── 9. Compose the modules — one call, before anything dispatches.
 // catalog + entitlements present → the authority vocabulary is VERIFIED: a
 // typo'd permission on any message stops the boot with the misspelling named.
-composeModules(
-  { commandBus, queryBus, eventBus, catalog, entitlements: registry },
-  { commandBus, registry },
-  [billingModule, audit.module],
-);
+composeModules({ commandBus, queryBus, eventBus, catalog, entitlements: registry }, [
+  billingModule,
+  audit.module,
+]);
 
 // role grants for PACKAGED domains are the app's call (they declare module +
 // permissions; they never know your roles) — and app-level roles live here too:

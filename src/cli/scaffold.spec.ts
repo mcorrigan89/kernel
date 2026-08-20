@@ -44,7 +44,6 @@ describe('kernel init', () => {
   it('writes the app shell; non-demo init has no widgets references', () => {
     const report = initApp({ dir, orm: 'memory', actors: 'preset', demo: false, force: false });
     for (const file of [
-      'deps.ts',
       'messages.ts',
       'context.ts',
       'identity.ts',
@@ -58,7 +57,7 @@ describe('kernel init', () => {
     expect(read('init.ts')).not.toContain('widgets');
     expect(read('init.ts')).toContain('kernel:module-imports'); // markers survive the strip
     expect(read('init.ts')).toContain('kernel:modules');
-    expect(report.written.length).toBeGreaterThanOrEqual(7);
+    expect(report.written.length).toBeGreaterThanOrEqual(6);
   });
 
   it('--demo includes the sample domain and scenario', () => {
@@ -99,13 +98,14 @@ describe('kernel add domain', () => {
     expect(exists('domains/invoices/repository-orm.ts')).toBe(false); // one flavor only
 
     const moduleSource = read('domains/invoices/module.ts');
-    expect(moduleSource).toContain(`defineModule<AppDeps>('invoices'`);
+    expect(moduleSource).toContain(`defineModule('invoices'`);
+    expect(moduleSource).toContain('InvoicesDeps'); // domain-local deps, no app bag
     expect(moduleSource).toContain('CreateInvoiceCommand');
     expect(moduleSource).not.toContain('idget'); // no Widget/widget survivors
 
     const init = read('init.ts');
     expect(init).toContain(`import { invoicesModule } from './domains/invoices/module.js';`);
-    expect(init).toMatch(/kernel:modules.*\n\s+invoicesModule,/);
+    expect(init).toMatch(/kernel:modules.*\n\s+invoicesModule\(\{ commandBus, eventBus \}\),/);
     expect(report.notes).toContainEqual(expect.stringContaining('wired invoicesModule'));
   });
 

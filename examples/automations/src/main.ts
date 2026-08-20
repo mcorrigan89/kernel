@@ -132,11 +132,7 @@ class SendReminderCommand extends command({
   agent: { expose: true }, // ruleAction defaults to allowed → in the vocabulary
 }) {}
 
-interface Deps {
-  engine: AutomationEngine;
-}
-
-const billingModule = defineModule<Deps>('billing', (m) => {
+const billingModule = defineModule('billing', (m) => {
   m.command(MarkOverdueCommand, () => ({
     async handle(msg: InstanceType<typeof MarkOverdueCommand>) {
       await eventBus.publish([new InvoiceOverdueEvent(msg.payload)]);
@@ -151,8 +147,10 @@ const billingModule = defineModule<Deps>('billing', (m) => {
     },
   }));
   // the engine is a subscriber like any other — wired WITH the domain,
-  // carrying the stable name a durable bus would track deliveries by
-  m.onAll('automation-engine', (deps) => deps.engine);
+  // carrying the stable name a durable bus would track deliveries by.
+  // (Closure over `engine`, declared below: the factory only runs at
+  // composeModules, well after the engine exists.)
+  m.onAll('automation-engine', () => engine);
 });
 
 // ── 4. The rules: data in a store, judged by the engine ─────────────────────
@@ -232,7 +230,7 @@ const engine = new AutomationEngine({
   },
 });
 
-composeModules({ commandBus, queryBus, eventBus }, { engine }, [billingModule, managed.module]);
+composeModules({ commandBus, queryBus, eventBus }, [billingModule, managed.module]);
 
 // ── 5. Scenario ─────────────────────────────────────────────────────────────
 const ctx = callerContext({

@@ -14,7 +14,7 @@
 // entitlement-gated routes — with zero integration beyond the factory call.
 //
 //   const audit = auditModule({ kit, reader: pgAuditReader(pool) });
-//   composeModules(buses, deps, [...yourModules, audit.module]);
+//   composeModules(buses, [...yourModules, audit.module]);
 //   // transports dispatch audit.messages.AuditListQuery like any message
 //
 // Call it ONCE per app: a second call mints duplicate catalog names and the
@@ -113,7 +113,7 @@ function makeToDTO(summarizer: SummaryProvider | undefined) {
   });
 }
 
-export function auditModule<TDeps = unknown>(options: AuditModuleOptions) {
+export function auditModule(options: AuditModuleOptions) {
   const { kit, reader } = options;
   const moduleKey = options.module ?? 'audit';
   const permission = options.permission ?? 'audit:read';
@@ -154,7 +154,7 @@ export function auditModule<TDeps = unknown>(options: AuditModuleOptions) {
     agent: { expose: true, ruleAction: false },
   }) {}
 
-  const module: KernelModule<TDeps> = defineModule<TDeps>(moduleKey, (m) => {
+  const module: KernelModule = defineModule(moduleKey, (m) => {
     // the packaged domain declares its module + permissions; ROLE grants are
     // the app's (a package never knows your role vocabulary)
     m.entitlements((registry) => registry.declareModule(moduleKey).declarePermissions(permission));

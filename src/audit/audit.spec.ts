@@ -41,7 +41,7 @@ function setup(options?: Partial<Parameters<typeof auditModule>[0]>) {
   };
   buses.queryBus.use(new EntitlementMiddleware(catalog)); // permissions enforced like any app query
   const audit = auditModule({ kit, reader, ...options });
-  composeModules(buses, {}, [audit.module]);
+  composeModules(buses, [audit.module]);
   const ctx: CallerContext = {
     requestId: 'r',
     transport: 'test',
@@ -222,9 +222,7 @@ describe('auditModule — the packaged-domain factory', () => {
   it('calling the factory twice trips the duplicate-name protection at compose time', () => {
     const t = setup();
     const again = auditModule({ kit: t.kit, reader: t.reader });
-    expect(() => composeModules(t.buses, {}, [again.module])).toThrow(
-      /already registered|duplicate/,
-    );
+    expect(() => composeModules(t.buses, [again.module])).toThrow(/already registered|duplicate/);
   });
 });
 

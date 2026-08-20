@@ -101,7 +101,7 @@ describe('composeModules — the authority cross-check', () => {
     };
   }
 
-  const billingModule = defineModule<unknown>('billing', (m) => {
+  const billingModule = defineModule('billing', (m) => {
     m.entitlements((registry) =>
       registry.declareModule('billing').grant('admin', 'invoices:write'),
     );
@@ -115,7 +115,7 @@ describe('composeModules — the authority cross-check', () => {
   it('a module whose declarations cover its messages composes cleanly', () => {
     const registry = new EntitlementRegistry();
     expect(() =>
-      composeModules({ ...buses(), entitlements: registry }, {}, [billingModule]),
+      composeModules({ ...buses(), entitlements: registry }, [billingModule]),
     ).not.toThrow();
     expect(registry.holdersOf('invoices:write')).toEqual(['admin']);
   });
@@ -129,7 +129,7 @@ describe('composeModules — the authority cross-check', () => {
       input: z.object({}),
       output: z.object({ ok: z.boolean() }),
     }) {}
-    const typoModule = defineModule<unknown>('billing', (m) => {
+    const typoModule = defineModule('billing', (m) => {
       m.entitlements((registry) => registry.declareModule('billing'));
       m.command(TypoCommand, () => ({
         async handle() {
@@ -138,13 +138,13 @@ describe('composeModules — the authority cross-check', () => {
       }));
     });
     const registry = new EntitlementRegistry();
-    expect(() => composeModules({ ...buses(), entitlements: registry }, {}, [typoModule])).toThrow(
+    expect(() => composeModules({ ...buses(), entitlements: registry }, [typoModule])).toThrow(
       /invoices\.void.*invoices:vod/,
     );
   });
 
   it('without a registry (or without a catalog) nothing is checked — modules stay portable', () => {
-    expect(() => composeModules(buses(), {}, [billingModule])).not.toThrow();
+    expect(() => composeModules(buses(), [billingModule])).not.toThrow();
   });
 
   it('packaged domains declare their own vocabulary — install one and compose still verifies', () => {
@@ -152,7 +152,7 @@ describe('composeModules — the authority cross-check', () => {
     const registry = new EntitlementRegistry();
     const audit = auditModule({ kit, reader: memoryAuditReader() });
     expect(() =>
-      composeModules({ ...buses(), entitlements: registry }, {}, [audit.module]),
+      composeModules({ ...buses(), entitlements: registry }, [audit.module]),
     ).not.toThrow();
     expect(registry.knowsModule('audit')).toBe(true);
     expect(registry.knowsPermission('audit:read')).toBe(true);

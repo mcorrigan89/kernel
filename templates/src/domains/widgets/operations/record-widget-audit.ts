@@ -3,7 +3,7 @@
 // goes through the full onion (validated, entitled, transactional, logged).
 import { ok } from 'neverthrow';
 import { z } from 'zod';
-import type { AppDeps } from '../../../deps.js';
+import type { WidgetsDeps } from '../module.js';
 import { command } from '../../../messages.js';
 import { WidgetAuditRecordedEvent } from '../events.js';
 
@@ -16,7 +16,7 @@ export class RecordWidgetAuditCommand extends command({
   agent: { expose: false }, // a consequence, never an agent goal
 }) {}
 
-export const recordWidgetAuditHandler = (deps: AppDeps) => ({
+export const recordWidgetAuditHandler = (deps: WidgetsDeps) => ({
   async handle(msg: InstanceType<typeof RecordWidgetAuditCommand>) {
     // TODO: real audit work. The published event lands at hop 1 with
     // causation pointing at the widgets.archived row that triggered it.

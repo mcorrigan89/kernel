@@ -8,7 +8,7 @@
 // MCP, entitlement-gated routes, all derived.
 //
 //   const audit = auditModule({ kit, reader: pgAuditReader({ client: pool, scopes: [...] }) });
-//   composeModules(buses, deps, [...modules, audit.module]);
+//   composeModules(buses, [...modules, audit.module]);
 
 export {
   auditModule,

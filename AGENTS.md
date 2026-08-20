@@ -55,10 +55,11 @@ A `Catalog` holds every operation's metadata (name, schemas, permission).
 8. **`register` each new message exactly once** in the app's composition/
    module wiring. Duplicates throw at startup — that's intended.
 9. **Registration is an explicit CALL, never a module side effect.** Each
-   domain exports one `defineModule<Deps>('name', (m) => { m.command(...);
-m.query(...); m.on(Event, 'subscriber-name', ...); })` value; the
-   composition root calls `composeModules(buses, deps, [modules])` before
-   anything dispatches. Side-effect imports (`import './handlers.js'`)
+   domain ships a factory that takes ITS OWN typed deps and returns a
+   `defineModule('name', (m) => { m.command(...); m.query(...);
+m.on(Event, 'subscriber-name', ...); })` value whose wire callback closes
+   over them; the composition root calls the factories and then
+   `composeModules(buses, [modules])` before anything dispatches. Side-effect imports (`import './handlers.js'`)
    register in module-evaluation order — reorder an import and you get "No
    handler registered" at runtime. Never register directly on a bus from a
    domain file.
@@ -104,15 +105,19 @@ export class SendInvoiceCommand extends command({
 Wire a domain — handlers, queries, and subscribers in one exported value:
 
 ```ts
-export const invoicesModule = defineModule<AppDeps>('invoices', (m) => {
-  m.command(SendInvoiceCommand, (deps) => new SendInvoiceHandler(deps));
-  m.query(GetInvoiceQuery, (deps) => new GetInvoiceHandler(deps));
-  m.on(InvoiceSentEvent, 'receipt-issuer', (deps) => receiptIssuer(deps));
-  m.onAll('audit-sink', (deps) => auditSink(deps)); // wildcard: every event
-});
+// the factory takes THIS domain's deps — never an app-wide bag — and the
+// wire callback closes over them; function application IS the injection
+export function invoicesModule(deps: { db: Db; mailer: Mailer }) {
+  return defineModule('invoices', (m) => {
+    m.command(SendInvoiceCommand, () => new SendInvoiceHandler(deps));
+    m.query(GetInvoiceQuery, () => new GetInvoiceHandler(deps));
+    m.on(InvoiceSentEvent, 'receipt-issuer', () => receiptIssuer(deps));
+    m.onAll('audit-sink', () => auditSink(deps)); // wildcard: every event
+  });
+}
 
 // composition root, once, before anything dispatches:
-composeModules({ commandBus, queryBus, eventBus }, deps, [invoicesModule]);
+composeModules({ commandBus, queryBus, eventBus }, [invoicesModule({ db, mailer })]);
 ```
 
 Handler (result type is inferred from `output` — don't re-declare it):
@@ -136,9 +141,9 @@ Reactive subscriber (event in → command back out, chain intact — declared
 inside the domain's `defineModule` with its stable name):
 
 ```ts
-m.on(InvoiceSentEvent, 'follow-upper', (deps) => ({
+m.on(InvoiceSentEvent, 'follow-upper', () => ({
   handle: (event, meta) =>
-    deps.commandBus.send(new FollowUpCommand({ ... }),
+    deps.commandBus.send(new FollowUpCommand({ ... }), // deps: the factory's closure
       reactionContext({ meta, actor: { type: 'system', name: 'follow-upper' },
                         grants: deps.grants, identity: deps.identity })),
 }));
@@ -227,7 +232,6 @@ single files for what doesn't:
 ```
 src/
   init.ts          # composition root — buses, onion, composeModules([...])
-  deps.ts          # AppDeps: what handler factories may depend on
   messages.ts      # the ONE message kit (identity schema lives here)
   context.ts       # makeCallerContext — per-request, wraps callerContext()
   identity.ts      # actor vocabulary + grants
