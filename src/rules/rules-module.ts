@@ -110,6 +110,23 @@ const ruleAuthoringFields = {
   once: z.boolean().default(false).describe('Disable automatically after the first matched firing'),
 };
 
+/** dry_run's wire output — the verdict plus the per-check working. Wire
+ *  values are JSON by definition, hence z.json() (the pure evaluator's trail
+ *  stays unknown-typed: in-process fact bags can hold Dates; the wire cannot). */
+export const dryRunOutput = z.object({
+  matched: z.boolean(),
+  checks: z.array(
+    z.object({
+      fact: z.string(),
+      op: z.string(),
+      expected: z.json(),
+      actual: z.json(),
+      passed: z.boolean(),
+    }),
+  ),
+});
+export type DryRunOutput = z.output<typeof dryRunOutput>;
+
 export function rulesModule(options: RulesModuleOptions) {
   const { kit, repository, catalog } = options;
   const moduleKey = options.module ?? 'automations';
@@ -228,20 +245,12 @@ export function rulesModule(options: RulesModuleOptions) {
       'verdict and the per-check working. Use to show a user what a proposed rule would do.',
     input: z.object({
       definition: ruleDefinition,
-      facts: z.record(z.string(), z.unknown()).describe('Fact values to judge against'),
+      // wire values are JSON by definition — z.json() keeps the DTO provably
+      // serializable (the PURE evaluator's Facts stay unknown-typed: an
+      // in-process fact bag can hold Dates; the wire cannot)
+      facts: z.record(z.string(), z.json()).describe('Fact values to judge against'),
     }),
-    output: z.object({
-      matched: z.boolean(),
-      checks: z.array(
-        z.object({
-          fact: z.string(),
-          op: z.string(),
-          expected: z.unknown(),
-          actual: z.unknown(),
-          passed: z.boolean(),
-        }),
-      ),
-    }),
+    output: dryRunOutput,
     agent: { expose: true, ruleAction: false },
   }) {}
 
@@ -326,7 +335,10 @@ export function rulesModule(options: RulesModuleOptions) {
     m.query(DryRunRuleQuery, () => ({
       async handle(msg: InstanceType<typeof DryRunRuleQuery>) {
         const { matched, checks } = evaluate(msg.payload.definition.conditions, msg.payload.facts);
-        return ok({ matched, checks });
+        // the pure trail types expected/actual `unknown` (in-process fact
+        // bags may hold Dates); HERE both came in as wire JSON, so the
+        // narrowing is true by construction
+        return ok({ matched, checks: checks as DryRunOutput['checks'] });
       },
     }));
   });

@@ -27,8 +27,10 @@ import { conditions } from './conditions.js';
  *  can never act across organizations no matter what its document says. */
 export const ruleAction = z.object({
   command: z.string().min(1).describe("A cataloged command name, e.g. 'invoices.send_reminder'"),
+  // z.json(), not z.unknown(): a rule document is STORED JSON, and typing
+  // it wider makes every derived DTO unprovably serializable downstream
   input: z
-    .record(z.string(), z.unknown())
+    .record(z.string(), z.json())
     .describe(
       'Command input. Trigger-event defaults (see the engine’s inputFromEvent) and identity are injected automatically.',
     ),

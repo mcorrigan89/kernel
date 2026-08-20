@@ -99,14 +99,17 @@ export interface AuditModuleOptions {
 }
 
 function makeToDTO(summarizer: SummaryProvider | undefined) {
+  // AuditRow keeps its fields `unknown`-typed (readers hand over raw rows);
+  // the DTO narrows them to JSON — true by construction, the values came out
+  // of a json column — so every surface downstream can prove serializability
   return (row: AuditRow): AuditEntry => ({
     id: row.id,
     eventType: row.eventType,
     occurredAt: row.occurredAt.toISOString(),
-    actor: row.actor,
+    actor: row.actor as AuditEntry['actor'],
     hop: row.hop,
     causationEventId: row.causationEventId,
-    data: row.data,
+    data: row.data as AuditEntry['data'],
     // summarizers see `data` only — never `transient` — so a description can
     // never resurface what the audit trail deliberately did not keep
     summary: summarizer ? summarizer.describe(row.eventType, row.data) : row.eventType,

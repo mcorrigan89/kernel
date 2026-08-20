@@ -23,20 +23,28 @@ export class AuditEventNotFound extends DomainError {
 
 /** One event-log row, audit-shaped. occurredAt travels as an ISO string so
  *  the DTO renders cleanly through every surface (JSON schemas for agent/MCP
- *  tools can't represent Date). */
+ *  tools can't represent Date).
+ *
+ *  The jsonb-sourced fields (`data`, the actor's extra ids) are typed
+ *  z.json(), NOT z.unknown() — they round-tripped through a json column, so
+ *  JSON is their true type, and `unknown` makes the DTO unusable from
+ *  frameworks that must PROVE a value serializable before returning it
+ *  (TanStack Start server functions refuse it, collapsing every downstream
+ *  type). Found by the first consumer; do not widen these back. */
 export const auditEntryDTO = z.object({
   id: z.string().describe('The event-log row id — the causation key other entries point at'),
   eventType: z.string().describe("The domain event type, e.g. 'invoices.sent'"),
   occurredAt: z.iso.datetime().describe('When the event occurred (ISO 8601)'),
   actor: z
-    .looseObject({ type: z.string() })
+    .object({ type: z.string() })
+    .catchall(z.json())
     .describe("Who caused it: { type: 'user' | 'rule' | 'agent' | …, …ids }"),
   hop: z.int().describe('Reaction-chain depth: 0 = a direct action, 1+ = a consequence'),
   causationEventId: z
     .string()
     .nullable()
     .describe('The event that caused this one (null = a root cause)'),
-  data: z.record(z.string(), z.unknown()).describe('The event payload as logged'),
+  data: z.record(z.string(), z.json()).describe('The event payload as logged'),
   summary: z
     .string()
     .describe('One-line human description — from the app’s summarizer registry, or the event type'),
