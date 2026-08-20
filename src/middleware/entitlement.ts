@@ -38,6 +38,11 @@ export interface EntitlementMiddlewareOptions {
   registry?: EntitlementRegistry;
   /** per-caller policy; default: always 'requirement' */
   disclosure?: (ctx: CallerContext, entry: CatalogEntry) => DenialDisclosure;
+  /** modules treated as enabled for EVERY caller — for messages that must
+   *  run before any grants exist (login, signup). Convention: key such
+   *  messages to one module (e.g. 'public') and list it here. Permission
+   *  checks still apply — public module ≠ public permission. */
+  publicModules?: readonly string[];
 }
 
 function messageName(message: object): string {
@@ -53,7 +58,11 @@ export class EntitlementMiddleware implements IBusMiddleware {
   async execute<T>(message: object, ctx: CallerContext, next: Next<T>): Promise<T> {
     const entry = this.catalog.get(messageName(message));
 
-    if (entry?.module && !ctx.grants.modules.has(entry.module)) {
+    if (
+      entry?.module &&
+      !ctx.grants.modules.has(entry.module) &&
+      !this.options.publicModules?.includes(entry.module)
+    ) {
       const error = new ModuleNotEnabledError(entry.module);
       const tier = this.options.disclosure?.(ctx, entry) ?? 'requirement';
       if (tier !== 'none') {

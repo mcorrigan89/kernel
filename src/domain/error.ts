@@ -96,6 +96,26 @@ export class PermissionDeniedError extends DomainError {
   }
 }
 
+/** Raised by the bus when a message declares required identity keys
+ *  (`identity: ['scopeId']`) and the dispatching ctx did not supply one —
+ *  e.g. a scoped operation dispatched before a scope was resolved. The wire
+ *  input was FINE; the caller's context is what's lacking, which is why this
+ *  is 'permission'-kinded rather than validation. */
+export class MissingIdentityError extends DomainError {
+  readonly code = 'kernel.missing_identity';
+  readonly kind = 'permission' as const;
+  readonly userMessage = 'You are not in a context where this action is available.';
+  constructor(
+    public readonly messageName: string,
+    public readonly missing: string[],
+  ) {
+    super(`'${messageName}' requires identity ${missing.join(', ')} — absent from the caller ctx`);
+  }
+  override get agentGuidance(): string {
+    return `The caller context lacks ${this.missing.join(', ')} (e.g. no active scope or no authenticated user). The input was fine — do not retry with different input; tell the user this action is unavailable in the current context.`;
+  }
+}
+
 /** Raised by the bus when a message payload fails its wire schema — so every
  *  transport gets input validation for free, before any middleware runs. */
 export class InvalidInputError extends DomainError {

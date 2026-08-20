@@ -30,7 +30,7 @@
 import { err } from 'neverthrow';
 import type { Catalog } from './catalog.js';
 import type { CallerContext, IBusMiddleware, Next } from './context.js';
-import { InvalidInputError } from './domain/error.js';
+import { InvalidInputError, MissingIdentityError } from './domain/error.js';
 import type { ICommand, IQuery, Message, MessageClass } from './messages.js';
 
 export interface IMessageHandler<TMessage, TResult> {
@@ -83,10 +83,24 @@ abstract class MessageBus {
           ),
         ) as TResult;
       }
-      (message as { payload: unknown }).payload = {
+      const payload = {
         ...(parsed.data as Record<string, unknown>),
         ...(ctx.identity as Record<string, unknown>),
       };
+      (message as { payload: unknown }).payload = payload;
+
+      // declared-required identity keys must have ARRIVED — a scoped message
+      // dispatched from a scopeless ctx fails loudly here, not as an
+      // undefined deep in a handler (kind: permission — the input was fine,
+      // the caller's context is what's lacking)
+      if (entry.identityRequired && entry.identityRequired.length > 0) {
+        const missing = entry.identityRequired.filter(
+          (key) => payload[key] === undefined || payload[key] === null,
+        );
+        if (missing.length > 0) {
+          return err(new MissingIdentityError(name, missing)) as TResult;
+        }
+      }
     }
 
     let handler = this.instances.get(name);

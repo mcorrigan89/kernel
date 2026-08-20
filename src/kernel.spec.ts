@@ -221,6 +221,60 @@ describe('the kernel, end to end', () => {
     expect(t.seen[0]!.payload).toMatchObject({ organizationId: ORG });
   });
 
+  it('identity: [...] — declared-required keys must ARRIVE, or the dispatch fails typed', async () => {
+    // an app whose identity fields are optional (some messages run before
+    // identity exists) declares per-message requirements instead
+    const kit = createMessageKit(
+      z.object({ organizationId: z.uuid().optional(), byUserId: z.uuid().optional() }),
+    );
+    class ScopedCommand extends kit.command({
+      name: 'invoices.scoped',
+      module: 'billing',
+      description: 'x',
+      input: z.object({}),
+      output: z.object({ ok: z.boolean() }),
+      identity: ['organizationId'],
+    }) {}
+
+    const catalog = new Catalog();
+    const bus = new CommandBus(catalog);
+    bus.register(ScopedCommand, () => ({
+      async handle(msg: InstanceType<typeof ScopedCommand>) {
+        // TYPE-LEVEL: the declared key is non-optional in the payload…
+        const org: string = msg.payload.organizationId;
+        // …the undeclared one stays optional
+        const by: string | undefined = msg.payload.byUserId;
+        return ok({ ok: org.length > 0 && by !== '' });
+      },
+    }));
+
+    // scopeless ctx → loud, typed failure naming the missing key
+    const missing = await bus.send(new ScopedCommand({}), { ...makeCtx(), identity: {} });
+    const error = missing._unsafeUnwrapErr();
+    expect(error.code).toBe('kernel.missing_identity');
+    expect(error.agentGuidance).toContain('organizationId');
+
+    // scoped ctx → fine, and byUserId was never required
+    const scoped = await bus.send(new ScopedCommand({}), {
+      ...makeCtx(),
+      identity: { organizationId: ORG },
+    });
+    expect(scoped.isOk()).toBe(true);
+
+    // TYPE-LEVEL, negative: the key list is checked against the kit's
+    // identity schema — a typo'd key cannot compile, so a requirement can
+    // never silently guard nothing
+    kit.command({
+      name: 'invoices.typo',
+      module: 'billing',
+      description: 'x',
+      input: z.object({}),
+      output: z.object({}),
+      // @ts-expect-error — 'organizatonId' is not an identity key
+      identity: ['organizatonId'],
+    });
+  });
+
   it('malformed input → Err(kernel.invalid_input) before any middleware or handler', async () => {
     const t = setup();
     const result = await t.commandBus.send(

@@ -249,6 +249,7 @@ export class SendInvoiceCommand extends command({
   description: 'Send a draft invoice to its customer. Call only when the user confirms.',
   input: z.object({ invoiceId: z.uuid() }), // wire schema — identity-free
   output: invoiceDTO, // derives the Result type + documents results
+  identity: ['organizationId'], // REQUIRED identity keys — see below
   agent: { expose: true },
 }) {}
 
@@ -408,6 +409,17 @@ and is absent on redelivery/replay, so subscribers treat it as best-effort.
   `Err(kernel.invalid_input)` as a value; no middleware runs.
 - **Identity is never caller-supplied** — the bus overwrites payload identity
   fields from `ctx.identity` after parsing; spoofing is structurally ignored.
+- **Required identity is enforced, typed** — kit identity fields are optional
+  (login runs before identity exists), so a message declares
+  `identity: ['organizationId']` per its needs: those keys become
+  NON-OPTIONAL in the handler's payload type (a typo'd key is a compile
+  error — the list is checked against the kit's identity schema), and a
+  dispatch whose ctx lacks one fails `Err(kernel.missing_identity)` instead
+  of handing the handler `undefined`.
+- **Pre-auth messages get a lane, not a hole** — key them to one module and
+  pass `new EntitlementMiddleware(catalog, { publicModules: ['public'] })`:
+  that module is enabled for every caller, while `permission` checks still
+  apply.
 - **Deny before the transaction** — entitlement (module) and authorization
   (permission) are checked from catalog metadata; a denial never opens a tx.
 - **State + audit commit atomically** — event-log rows are written with the

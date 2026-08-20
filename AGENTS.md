@@ -287,6 +287,12 @@ not remove them.
   the composition root. Packaged domains in general: a package ships a
   factory taking the app's kit; messages are minted at composition time so
   identity injection and the catalog work natively.
+- **Per-message identity requirements**: kit identity fields stay optional
+  (pre-auth messages exist); a message that needs them declares
+  `identity: ['scopeId']` — typed non-optional in the handler payload,
+  enforced at dispatch (`kernel.missing_identity`), typo'd keys don't
+  compile. Messages that must run with NO grants (login) are keyed to a
+  public module listed in `EntitlementMiddleware`'s `publicModules`.
 - **Automations** (only if the app wires `@mcorrigan89/kernel/rules`):
   the condition grammar is recursive — leafs, `{all/any}` groups (both keys
   AND-compose; `any: []` is FALSE), and `not`. `exists` is the only operator

@@ -52,6 +52,13 @@ export interface MessageDef<TInput extends z.ZodType, TOutput extends z.ZodType>
   /** role permission required of ANY caller (UI, agent, automation) */
   permission?: string;
   agent?: AgentExposure;
+  /** identity keys this message REQUIRES at dispatch. The kit's identity
+   *  fields are optional (some messages run before identity exists — login);
+   *  listing keys here makes them non-optional in the handler's payload type
+   *  AND makes the bus reject a dispatch whose ctx lacks one
+   *  (kernel.missing_identity) — a mis-built ctx fails loudly instead of
+   *  handing handlers undefined. */
+  identity?: readonly string[];
 }
 
 export interface ICommand<TResult = unknown> {
@@ -80,6 +87,7 @@ export interface MessageClass {
   readonly output: z.ZodType;
   readonly permission?: string | undefined;
   readonly agent?: AgentExposure | undefined;
+  readonly identityRequired?: readonly string[] | undefined;
   new (input: never): Message;
 }
 
@@ -123,13 +131,27 @@ export interface DefinedMessage<
   new (input: z.input<TInput>): MessageInstance<TKind, TInput, TOutput, TIdentity>;
 }
 
+/** the identity type with the listed keys made non-optional — what handlers
+ *  see when a message declares `identity: ['scopeId']` */
+export type WithRequiredIdentity<TIdentity, K extends PropertyKey> = TIdentity & {
+  [P in K & keyof TIdentity]-?: NonNullable<TIdentity[P]>;
+};
+
 export interface MessageKit<TIdentity> {
-  command<TInput extends z.ZodType, TOutput extends z.ZodType>(
-    def: MessageDef<TInput, TOutput>,
-  ): DefinedMessage<'command', TInput, TOutput, TIdentity>;
-  query<TInput extends z.ZodType, TOutput extends z.ZodType>(
-    def: MessageDef<TInput, TOutput>,
-  ): DefinedMessage<'query', TInput, TOutput, TIdentity>;
+  command<
+    TInput extends z.ZodType,
+    TOutput extends z.ZodType,
+    const TReq extends readonly (keyof TIdentity & string)[] = [],
+  >(
+    def: MessageDef<TInput, TOutput> & { identity?: TReq },
+  ): DefinedMessage<'command', TInput, TOutput, WithRequiredIdentity<TIdentity, TReq[number]>>;
+  query<
+    TInput extends z.ZodType,
+    TOutput extends z.ZodType,
+    const TReq extends readonly (keyof TIdentity & string)[] = [],
+  >(
+    def: MessageDef<TInput, TOutput> & { identity?: TReq },
+  ): DefinedMessage<'query', TInput, TOutput, WithRequiredIdentity<TIdentity, TReq[number]>>;
   identitySchema: z.ZodType;
 }
 
@@ -166,6 +188,7 @@ export function createMessageKit<TIdSchema extends z.ZodType>(
       static readonly permission = def.permission;
       static readonly agent = def.agent;
       static readonly identitySchema = identitySchema;
+      static readonly identityRequired = def.identity ?? [];
 
       readonly messageKind = kind;
       readonly messageName = def.name;
@@ -179,12 +202,8 @@ export function createMessageKit<TIdSchema extends z.ZodType>(
   }
 
   return {
-    command: <TInput extends z.ZodType, TOutput extends z.ZodType>(
-      def: MessageDef<TInput, TOutput>,
-    ) => define('command', def) as unknown as DefinedMessage<'command', TInput, TOutput, TIdentity>,
-    query: <TInput extends z.ZodType, TOutput extends z.ZodType>(
-      def: MessageDef<TInput, TOutput>,
-    ) => define('query', def) as unknown as DefinedMessage<'query', TInput, TOutput, TIdentity>,
+    command: (def) => define('command', def) as never,
+    query: (def) => define('query', def) as never,
     identitySchema,
-  };
+  } as MessageKit<TIdentity>;
 }

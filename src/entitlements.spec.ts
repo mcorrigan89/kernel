@@ -200,6 +200,24 @@ describe('EntitlementMiddleware — disclosure tiers', () => {
     expect(error.agentGuidance).not.toContain('roles:');
   });
 
+  it('publicModules: listed modules are enabled for EVERY caller — permission still applies', async () => {
+    // the login/signup shape: callers with no grants at all may reach the
+    // message's module, but a permission-gated message stays gated
+    const denied = (await denial({ publicModules: ['billing'] }, []))._unsafeUnwrapErr();
+    expect(denied.code).toBe('kernel.permission_denied'); // past the module gate, caught by the permission one
+
+    const catalog = new Catalog();
+    const bus = new CommandBus(catalog);
+    bus.use(new EntitlementMiddleware(catalog, { publicModules: ['billing'] }));
+    bus.register(SendInvoiceCommand, () => ({
+      async handle() {
+        return ok({ ok: true });
+      },
+    }));
+    const allowed = await bus.send(new SendInvoiceCommand({}), ctxWith(['invoices:write'], []));
+    expect(allowed.isOk()).toBe(true); // no modules granted at all — public carried it
+  });
+
   it('module denials disclose the module name under the default tier', async () => {
     const error = (await denial(undefined, []))._unsafeUnwrapErr();
     expect(error.code).toBe('kernel.module_not_enabled');

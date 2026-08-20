@@ -114,6 +114,7 @@ export {
   DEFAULT_GUIDANCE,
   DomainError,
   InvalidInputError,
+  MissingIdentityError,
   ModuleNotEnabledError,
   PermissionDeniedError,
   type ErrorKind,

@@ -12,6 +12,8 @@ export interface CatalogEntry {
   output: z.ZodType;
   permission?: string | undefined;
   agent?: AgentExposure | undefined;
+  /** identity keys the bus must find on ctx.identity at dispatch */
+  identityRequired?: readonly string[] | undefined;
   ctor: MessageClass;
 }
 
@@ -40,6 +42,7 @@ export class Catalog {
       output: ctor.output,
       permission: ctor.permission,
       agent: ctor.agent,
+      identityRequired: ctor.identityRequired,
       ctor,
     });
   }
