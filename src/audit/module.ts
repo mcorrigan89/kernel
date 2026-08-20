@@ -85,6 +85,13 @@ export interface AuditModuleOptions {
    *  EventSummarizerRegistry, filled by modules via m.summaries). Without
    *  it, `summary` falls back to the event type. */
   summarizer?: SummaryProvider;
+  /** extra list filters merged into audit.list's input — e.g. an app's
+   *  `subjectId: z.uuid().optional()`. Same contract as identity: values
+   *  reach your reader through the `payload` argument and the package never
+   *  interprets them — your adapter knows which columns they scope. Without
+   *  this, an app-specific filter would be STRIPPED at parse time and
+   *  silently return the unfiltered page. */
+  extendListInput?: z.ZodRawShape;
   /** explain() traversal caps — ancestors is also the cycle backstop */
   maxAncestors?: number;
   maxConsequenceDepth?: number;
@@ -114,6 +121,11 @@ export function auditModule<TDeps = unknown>(options: AuditModuleOptions) {
   const maxAncestors = options.maxAncestors ?? 25;
   const maxDepth = options.maxConsequenceDepth ?? 5;
   const maxConsequences = options.maxConsequences ?? 100;
+  // extension only ADDS fields, so the base type stays honest for the
+  // handler; the extras exist at runtime and reach the reader via payload
+  const listInput = (
+    options.extendListInput ? auditListInput.extend(options.extendListInput) : auditListInput
+  ) as typeof auditListInput;
 
   // messages minted HERE, through the app's kit — identity injection and
   // catalog registration come out exactly as if the app had defined these
@@ -125,7 +137,7 @@ export function auditModule<TDeps = unknown>(options: AuditModuleOptions) {
       'Page through the event log, newest first: every state change with who did it (actor), how deep in a ' +
       'reaction chain (hop), and what caused it (causationEventId). Use for "what happened recently", "what ' +
       'did this user/rule/agent do", or any activity review.',
-    input: auditListInput,
+    input: listInput,
     output: auditPageDTO,
     agent: { expose: true, ruleAction: false },
   }) {}

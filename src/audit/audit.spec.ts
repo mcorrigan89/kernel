@@ -135,6 +135,40 @@ describe('auditModule — the packaged-domain factory', () => {
     expect(garbage.entries).toHaveLength(5); // malformed cursor → first page, never a 500
   });
 
+  it('extendListInput: app filters survive parsing and reach the reader payload', async () => {
+    const SUBJECT = '00000000-0000-4000-8000-00000000feed';
+    const payloads: Record<string, unknown>[] = [];
+    const t = setup({ extendListInput: { subjectId: z.uuid().optional() } });
+    const inner = t.reader.list.bind(t.reader);
+    t.reader.list = async (args, payload) => {
+      payloads.push(payload);
+      return inner(args, payload);
+    };
+
+    await t.buses.queryBus.send(
+      new t.audit.messages.AuditListQuery({ subjectId: SUBJECT } as never),
+      t.ctx,
+    );
+    // the app's filter AND the injected identity arrive together — the
+    // reader scopes on both without the package interpreting either
+    expect(payloads[0]).toMatchObject({ subjectId: SUBJECT, orgId: ORG });
+
+    // without the option the same field is STRIPPED at parse time — the
+    // silent-unfiltered-page failure extendListInput exists to prevent
+    const bare = setup();
+    const barePayloads: Record<string, unknown>[] = [];
+    const bareInner = bare.reader.list.bind(bare.reader);
+    bare.reader.list = async (args, payload) => {
+      barePayloads.push(payload);
+      return bareInner(args, payload);
+    };
+    await bare.buses.queryBus.send(
+      new bare.audit.messages.AuditListQuery({ subjectId: SUBJECT } as never),
+      bare.ctx,
+    );
+    expect(barePayloads[0]).not.toHaveProperty('subjectId');
+  });
+
   it('explain walks causes to the root and consequences breadth-first with depth', async () => {
     const t = setup();
     // root e1 ← e2 ← TARGET e3; e3 caused e4 and e5; e4 caused e6

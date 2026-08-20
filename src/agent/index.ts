@@ -49,10 +49,18 @@ export interface ToolDeps {
   logger?: { error(obj: object, msg: string): void };
 }
 
-/** Observe tool traffic (UI streaming, telemetry). All hooks optional. */
+/** Observe tool traffic (UI streaming, telemetry). All hooks optional.
+ *  `userMessage` is the human-safe failure line (DomainError.userMessage) —
+ *  present on known domain errors so a streaming UI can show it without
+ *  parsing the envelope; absent on crashes, which stay sanitized. */
 export interface ToolEventSink {
   onToolCall?(name: string, input: unknown): void;
-  onToolResult?(name: string, status: 'success' | 'error', code?: string): void;
+  onToolResult?(
+    name: string,
+    status: 'success' | 'error',
+    code?: string,
+    userMessage?: string,
+  ): void;
 }
 
 export interface ToolDescriptor {
@@ -144,7 +152,12 @@ export async function executeEntry(
     if (r.isErr()) {
       const e = r.error;
       const known = e instanceof DomainError;
-      sink.onToolResult?.(toolName, 'error', known ? e.code : 'internal_error');
+      sink.onToolResult?.(
+        toolName,
+        'error',
+        known ? e.code : 'internal_error',
+        known ? e.userMessage : undefined,
+      );
       return JSON.stringify({
         status: 'error',
         code: known ? e.code : 'internal_error',

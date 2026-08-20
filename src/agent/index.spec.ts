@@ -184,6 +184,34 @@ describe('executeEntry — the no-throw boundary', () => {
     });
   });
 
+  it('the sink hears each call and result — userMessage on known errors only', async () => {
+    const calls: unknown[][] = [];
+    const results: unknown[][] = [];
+    const sink = {
+      onToolCall: (...args: unknown[]) => calls.push(args),
+      onToolResult: (...args: unknown[]) => results.push(args),
+    };
+    const t = setup();
+    const entry = t.catalog.get('invoices.send')!;
+    const input = { invoiceId: '00000000-0000-4000-8000-00000000ffff' };
+    await executeEntry(t.deps, entry, input, ctxWith(['invoices:write']), sink);
+    expect(calls).toEqual([['invoices_send', input]]);
+    // a KNOWN failure carries the human-safe line for streaming UIs…
+    expect(results).toEqual([['invoices_send', 'error', 'invoices.already_sent', 'Already sent.']]);
+
+    results.length = 0;
+    const crash = { invoiceId: '00000000-0000-4000-8000-00000000dead' };
+    await executeEntry(
+      { ...t.deps, logger: { error: () => {} } },
+      entry,
+      crash,
+      ctxWith(['invoices:write']),
+      sink,
+    );
+    // …a crash stays sanitized: code only, no message
+    expect(results).toEqual([['invoices_send', 'error', 'internal_error']]);
+  });
+
   it('entitlement denial flows through the SAME envelope — filtering was never authorization', async () => {
     const t = setup();
     const out = JSON.parse(

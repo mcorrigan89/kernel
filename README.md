@@ -551,6 +551,9 @@ const audit = auditModule({
     scopes: [{ column: 'organization_id', payloadKey: 'organizationId' }], // tenancy
   }),
   // module: 'audit', permission: 'audit:read', names: {...} — all overridable
+  // app-specific list filters: merged into audit.list's input and passed to
+  // your reader via `payload` — the package never interprets them
+  extendListInput: { subjectId: z.uuid().optional() },
 });
 composeModules(buses, deps, [...yourModules, audit.module]);
 // transports dispatch audit.messages.AuditListQuery like any app message
