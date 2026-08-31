@@ -12,6 +12,7 @@
 
 export {
   auditModule,
+  auditEventTypesOutput,
   auditExplainInput,
   auditExplainOutput,
   auditListInput,

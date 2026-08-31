@@ -573,6 +573,11 @@ const audit = auditModule({
   // app-specific list filters: merged into audit.list's input and passed to
   // your reader via `payload` — the package never interprets them
   extendListInput: { subjectId: z.uuid().optional() },
+  // display data the log rows can't carry: ONE batch call per response,
+  // extras merged over each entry (returning `summary` overrides the
+  // summarizer). Declare the extra fields so schemas document them.
+  extendEntryDTO: { actorLabel: z.string().optional() },
+  enrich: async (rows) => new Map(rows.map((r) => [r.id, { actorLabel: labelFor(r.actor) }])),
 });
 composeModules(buses, deps, [...yourModules, audit.module]);
 // transports dispatch audit.messages.AuditListQuery like any app message
@@ -583,6 +588,13 @@ Entries carry a one-line human `summary`, fed by an
 events (`m.summaries({ 'invoices.sent': (d) => \`Invoice ${d.invoiceId} sent\` })`in its module), compose the registry alongside the buses, and pass it to`auditModule({ summarizer })`. Summarizers see `data`only — never`transient`— and NEVER throw: a stale one degrades a single row to its
 event name, because the audit trail matters most exactly when something is
 wrong. Without a registry,`summary` falls back to the event type.
+
+`audit.list` also takes `from`/`to` (whole UTC days, `to` inclusive — readers
+receive an exclusive upper bound) and answers with `total` when the reader
+implements the optional `count()` (null otherwise — the package never guesses).
+A reader that implements the optional `eventTypes()` additionally gets an
+`audit.event_types` query minted — filter-dropdown fuel for UIs and agents;
+without it, no such message exists.
 
 Because the queries land in YOUR catalog, the installed domain appears in
 every derived surface automatically — agent tools (the .describe()s above

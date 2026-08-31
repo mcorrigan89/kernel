@@ -226,6 +226,128 @@ describe('auditModule — the packaged-domain factory', () => {
   });
 });
 
+describe('audit list — totals and date bounds', () => {
+  it('carries total when the reader counts, null when it cannot', async () => {
+    const t = setup();
+    for (let i = 1; i <= 5; i++) {
+      t.reader.rows.push(row({ id: `e${i}`, occurredAt: new Date(2026, 0, i) }));
+    }
+    const page = (
+      await t.buses.queryBus.send(new t.audit.messages.AuditListQuery({ limit: 2 }), t.ctx)
+    )._unsafeUnwrap();
+    expect(page.entries).toHaveLength(2);
+    expect(page.total).toBe(5); // the FULL match count, not the page size
+
+    const uncounting = setup();
+    delete (uncounting.reader as { count?: unknown }).count;
+    uncounting.reader.rows.push(row({ id: 'e1' }));
+    const noTotal = (
+      await uncounting.buses.queryBus.send(
+        new uncounting.audit.messages.AuditListQuery({}),
+        uncounting.ctx,
+      )
+    )._unsafeUnwrap();
+    expect(noTotal.total).toBeNull(); // the package never guesses a count
+  });
+
+  it('from/to are whole UTC days — to inclusive, converted to an exclusive bound', async () => {
+    const t = setup();
+    t.reader.rows.push(
+      row({ id: 'early', occurredAt: new Date('2026-01-01T05:00:00Z') }),
+      row({ id: 'mid', occurredAt: new Date('2026-01-02T12:00:00Z') }),
+      row({ id: 'edge', occurredAt: new Date('2026-01-03T23:59:59Z') }), // last second of `to`
+      row({ id: 'late', occurredAt: new Date('2026-01-04T00:00:00Z') }),
+    );
+    const page = (
+      await t.buses.queryBus.send(
+        new t.audit.messages.AuditListQuery({ from: '2026-01-02', to: '2026-01-03' }),
+        t.ctx,
+      )
+    )._unsafeUnwrap();
+    expect(page.entries.map((entry) => entry.id)).toEqual(['edge', 'mid']);
+    expect(page.total).toBe(2); // total honors the same bounds
+  });
+});
+
+describe('audit enrichment — the app decorates, the package orchestrates', () => {
+  const withEnrich = () =>
+    setup({
+      extendEntryDTO: { actorLabel: z.string().optional() },
+      enrich: async (rows, payload) => {
+        // one BATCH call per response — the app resolves display data here
+        expect(payload).toMatchObject({ orgId: ORG }); // identity reaches enrich too
+        return new Map(
+          rows.map((r) => [
+            r.id,
+            {
+              actorLabel: `label:${String(r.actor['userId'] ?? r.actor.type)}`,
+              ...(r.eventType === 'invoices.sent' ? { summary: 'enriched summary' } : {}),
+            },
+          ]),
+        );
+      },
+    });
+
+  it('list entries carry the extras, and enrich may override summary', async () => {
+    const t = withEnrich();
+    t.reader.rows.push(row({ id: 'e1' }));
+    const page = (
+      await t.buses.queryBus.send(new t.audit.messages.AuditListQuery({}), t.ctx)
+    )._unsafeUnwrap();
+    const entry = page.entries[0] as (typeof page.entries)[number] & { actorLabel?: string };
+    expect(entry.actorLabel).toBe('label:u1');
+    expect(entry.summary).toBe('enriched summary'); // extras merge OVER the base
+  });
+
+  it('explain decorates target, causes, and consequences alike', async () => {
+    const t = withEnrich();
+    t.reader.rows.push(
+      row({ id: 'e1' }),
+      row({ id: 'e2', causationEventId: 'e1', actor: { type: 'system', name: 's' } }),
+      row({ id: 'e3', causationEventId: 'e2' }),
+    );
+    const explained = (
+      await t.buses.queryBus.send(new t.audit.messages.AuditExplainQuery({ eventId: 'e2' }), t.ctx)
+    )._unsafeUnwrap();
+    const label = (entry: object) => (entry as { actorLabel?: string }).actorLabel;
+    expect(label(explained.target)).toBe('label:system');
+    expect(label(explained.causes[0]!)).toBe('label:u1');
+    expect(label(explained.consequences[0]!)).toBe('label:u1');
+    expect(explained.consequences[0]!.depth).toBe(1); // depth survives decoration
+  });
+});
+
+describe('audit.event_types — minted iff the reader can answer', () => {
+  it('exists with an eventTypes() reader and returns the distinct sorted types', async () => {
+    const t = setup();
+    t.reader.rows.push(
+      row({ id: 'e1', eventType: 'b.two' }),
+      row({ id: 'e2', eventType: 'a.one' }),
+    );
+    expect(t.catalog.get('audit.event_types')).toBeDefined();
+    const types = (
+      await t.buses.queryBus.send(new t.audit.messages.AuditEventTypesQuery!({}), t.ctx)
+    )._unsafeUnwrap();
+    expect(types).toEqual(['a.one', 'b.two']);
+  });
+
+  it('is absent — not erroring — when the reader lacks eventTypes()', () => {
+    const kit = createMessageKit(z.object({ orgId: z.uuid() }));
+    const reader = memoryAuditReader();
+    delete (reader as { eventTypes?: unknown }).eventTypes;
+    const catalog = new Catalog();
+    const buses = {
+      commandBus: new CommandBus(catalog),
+      queryBus: new QueryBus(catalog),
+      eventBus: captureEventBus() as IEventBus,
+    };
+    const audit = auditModule({ kit, reader });
+    composeModules(buses, [audit.module]);
+    expect(catalog.get('audit.event_types')).toBeUndefined();
+    expect(audit.messages.AuditEventTypesQuery).toBeUndefined();
+  });
+});
+
 describe('audit summaries', () => {
   it('entries carry a summary — from the registry when provided, the event type otherwise', async () => {
     const bare = setup();

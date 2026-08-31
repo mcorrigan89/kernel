@@ -112,6 +112,14 @@ export function pgAuditReader(options: PgAuditReaderOptions): AuditLogReader {
         params.push(args.actorType);
         where += ` AND ${col.actor}->>'type' = $${params.length}`;
       }
+      if (args.from) {
+        params.push(args.from);
+        where += ` AND ${col.occurredAt} >= $${params.length}`;
+      }
+      if (args.to) {
+        params.push(args.to);
+        where += ` AND ${col.occurredAt} < $${params.length}`; // module hands an exclusive bound
+      }
       if (args.before) {
         params.push(args.before.occurredAt, args.before.id);
         where += ` AND (${col.occurredAt}, ${col.id}) < ($${params.length - 1}, $${params.length})`;
@@ -140,6 +148,41 @@ export function pgAuditReader(options: PgAuditReaderOptions): AuditLogReader {
         ` ORDER BY ${col.occurredAt} ASC, ${col.id} ASC`;
       const result = (await options.client.query(sql, params)) as { rows: RawRow[] };
       return result.rows.map(toRow);
+    },
+
+    async count(args, payload) {
+      const params: unknown[] = [];
+      let where = 'WHERE true';
+      where += scoped(payload, params);
+      if (args.eventType) {
+        params.push(args.eventType);
+        where += ` AND ${col.eventType} = $${params.length}`;
+      }
+      if (args.actorType) {
+        params.push(args.actorType);
+        where += ` AND ${col.actor}->>'type' = $${params.length}`;
+      }
+      if (args.from) {
+        params.push(args.from);
+        where += ` AND ${col.occurredAt} >= $${params.length}`;
+      }
+      if (args.to) {
+        params.push(args.to);
+        where += ` AND ${col.occurredAt} < $${params.length}`;
+      }
+      const sql = `SELECT count(*)::int AS n FROM ${table} ${where}`;
+      const result = (await options.client.query(sql, params)) as { rows: { n: number }[] };
+      return result.rows[0]?.n ?? 0;
+    },
+
+    async eventTypes(payload) {
+      const params: unknown[] = [];
+      const where = 'WHERE true' + scoped(payload, params);
+      const sql = `SELECT DISTINCT ${col.eventType} AS event_type FROM ${table} ${where} ORDER BY event_type`;
+      const result = (await options.client.query(sql, params)) as {
+        rows: { event_type: string }[];
+      };
+      return result.rows.map((row) => row.event_type);
     },
   };
 }

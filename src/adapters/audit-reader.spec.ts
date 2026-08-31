@@ -86,3 +86,45 @@ describe('pgAuditReader', () => {
     ).toThrow(/invalid SQL identifier/);
   });
 });
+
+describe('pgAuditReader — count, eventTypes, date bounds', () => {
+  it('list applies from (>=) and to (<) around the keyset condition', async () => {
+    const client = fakeClient([{ rows: [] }]);
+    const reader = pgAuditReader({ client, scopes: [{ column: 'org_id', payloadKey: 'orgId' }] });
+    await reader.list(
+      { limit: 10, from: new Date('2026-01-02T00:00:00Z'), to: new Date('2026-01-04T00:00:00Z') },
+      PAYLOAD,
+    );
+    const { sql, params } = client.calls[0]!;
+    expect(sql).toContain('occurred_at >= $2');
+    expect(sql).toContain('occurred_at < $3');
+    expect(params).toEqual([
+      'org-1',
+      new Date('2026-01-02T00:00:00Z'),
+      new Date('2026-01-04T00:00:00Z'),
+      10,
+    ]);
+  });
+
+  it('count mirrors the list filters without keyset/limit', async () => {
+    const client = fakeClient([{ rows: [{ n: 42 }] }]);
+    const reader = pgAuditReader({ client, scopes: [{ column: 'org_id', payloadKey: 'orgId' }] });
+    const n = await reader.count!({ limit: 10, eventType: 'a.b', actorType: 'rule' }, PAYLOAD);
+    expect(n).toBe(42);
+    const { sql, params } = client.calls[0]!;
+    expect(sql).toContain('count(*)::int');
+    expect(sql).not.toContain('LIMIT');
+    expect(params).toEqual(['org-1', 'a.b', 'rule']);
+  });
+
+  it('eventTypes is scoped and sorted', async () => {
+    const client = fakeClient([{ rows: [{ event_type: 'a.one' }, { event_type: 'b.two' }] }]);
+    const reader = pgAuditReader({ client, scopes: [{ column: 'org_id', payloadKey: 'orgId' }] });
+    const types = await reader.eventTypes!(PAYLOAD);
+    expect(types).toEqual(['a.one', 'b.two']);
+    const { sql, params } = client.calls[0]!;
+    expect(sql).toContain('SELECT DISTINCT');
+    expect(sql).toContain('ORDER BY event_type');
+    expect(params).toEqual(['org-1']);
+  });
+});

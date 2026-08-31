@@ -281,7 +281,8 @@ not remove them.
   framing. If the executeEntry envelope's fields ever change, the prompt
   constant changes in the same commit (a spec enforces the pairing).
 - **Audit** (only if the app wires `@mcorrigan89/kernel/audit`): the
-  `audit.list`/`audit.explain` queries come from the `auditModule` factory —
+  `audit.list`/`audit.explain` queries (and `audit.event_types`, iff the
+  reader implements `eventTypes()`) come from the `auditModule` factory —
   never define competing audit messages; extend via the factory's options
   (names/module/permission) or the reader. The factory is called ONCE, in
   the composition root. Packaged domains in general: a package ships a

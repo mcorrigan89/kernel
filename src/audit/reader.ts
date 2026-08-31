@@ -70,6 +70,12 @@ export interface AuditListArgs {
   limit: number;
   eventType?: string | undefined;
   actorType?: string | undefined;
+  /** inclusive lower time bound */
+  from?: Date | undefined;
+  /** EXCLUSIVE upper time bound (the module converts an inclusive `to` date
+   *  into next-day-start, so readers compare with `<` and never re-derive
+   *  day boundaries) */
+  to?: Date | undefined;
 }
 
 /** YOUR adapter (or the shipped pgAuditReader / memoryAuditReader): how the
@@ -81,6 +87,15 @@ export interface AuditLogReader {
   byId(id: string, payload: Record<string, unknown>): Promise<AuditRow | undefined>;
   /** direct consequences: rows whose causationEventId = id, oldest first */
   causedBy(id: string, payload: Record<string, unknown>): Promise<AuditRow[]>;
+  /** OPTIONAL: total rows matching the filters (before/limit ignored) —
+   *  implement it and audit.list pages carry `total`; omit it and they
+   *  carry null (the package never guesses a count) */
+  count?(args: AuditListArgs, payload: Record<string, unknown>): Promise<number>;
+  /** OPTIONAL: the distinct event types this scope has ever logged —
+   *  implement it and the factory mints an `audit.event_types` query
+   *  (filter-dropdown fuel for UIs and agents); omit it and no such
+   *  message exists */
+  eventTypes?(payload: Record<string, unknown>): Promise<string[]>;
 }
 
 /** In-memory reader for tests and demos — push AuditRows into `rows`.
@@ -93,8 +108,7 @@ export function memoryAuditReader(): AuditLogReader & { rows: AuditRow[] } {
     rows,
     async list(args) {
       return rows
-        .filter((row) => (args.eventType ? row.eventType === args.eventType : true))
-        .filter((row) => (args.actorType ? row.actor.type === args.actorType : true))
+        .filter((row) => matches(row, args))
         .filter((row) =>
           args.before
             ? row.occurredAt.getTime() < args.before.occurredAt.getTime() ||
@@ -115,5 +129,19 @@ export function memoryAuditReader(): AuditLogReader & { rows: AuditRow[] } {
           (a, b) => a.occurredAt.getTime() - b.occurredAt.getTime() || a.id.localeCompare(b.id),
         );
     },
+    async count(args) {
+      return rows.filter((row) => matches(row, args)).length;
+    },
+    async eventTypes() {
+      return [...new Set(rows.map((row) => row.eventType))].toSorted();
+    },
   };
+}
+
+function matches(row: AuditRow, args: AuditListArgs): boolean {
+  if (args.eventType && row.eventType !== args.eventType) return false;
+  if (args.actorType && row.actor.type !== args.actorType) return false;
+  if (args.from && row.occurredAt.getTime() < args.from.getTime()) return false;
+  if (args.to && row.occurredAt.getTime() >= args.to.getTime()) return false;
+  return true;
 }
