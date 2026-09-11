@@ -15,6 +15,7 @@ import {
   describeWithResultFields,
   executeEntry,
   toolNameFor,
+  dispatchableEntries,
   visibleEntries,
   anthropicTools,
   TOOL_DISCIPLINE_PROMPT,
@@ -118,6 +119,26 @@ describe('visibleEntries — presentation-layer filtering', () => {
       'invoices.list',
     ]);
     expect(visibleEntries(t.catalog, ctxWith(['invoices:write'], []))).toEqual([]);
+  });
+
+  it('dispatchableEntries is grants-only: a non-exposed entry the caller may dispatch is included', () => {
+    const t = setup();
+    const writer = ctxWith(['invoices:write', 'invoices:read']);
+    expect(dispatchableEntries(t.catalog, writer).map((e) => e.name)).toEqual([
+      'invoices.list',
+      'invoices.send',
+      'invoices.void', // not an agent tool — but a writer may still press the button
+    ]);
+    // visibleEntries is the agent-tool subset of the same answer
+    expect(visibleEntries(t.catalog, writer).map((e) => e.name)).toEqual([
+      'invoices.list',
+      'invoices.send',
+    ]);
+    // and the grants still trim it
+    expect(dispatchableEntries(t.catalog, ctxWith(['invoices:read'])).map((e) => e.name)).toEqual([
+      'invoices.list',
+    ]);
+    expect(dispatchableEntries(t.catalog, ctxWith(['invoices:write'], []))).toEqual([]);
   });
 });
 

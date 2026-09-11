@@ -76,16 +76,24 @@ export interface ToolDescriptor {
   run(input: unknown): Promise<string>;
 }
 
-/** Catalog entries this caller may see: agent-exposed AND within the
- *  caller's module/permission grants. Presentation-layer trimming — the
- *  entitlement middleware independently enforces on every dispatch. */
-export function visibleEntries(catalog: Catalog, ctx: CallerContext): CatalogEntry[] {
+/** Catalog entries this caller may DISPATCH: within the caller's module and
+ *  permission grants, regardless of transport. The question a UI asks before
+ *  showing a button, or an HTTP/MCP layer asks before listing a route — an
+ *  entry that is not an agent tool (a file upload, say) is still dispatchable
+ *  by anyone the grants allow. Presentation-layer trimming — the entitlement
+ *  middleware independently enforces on every dispatch. */
+export function dispatchableEntries(catalog: Catalog, ctx: CallerContext): CatalogEntry[] {
   return catalog.list().filter((entry) => {
-    if (!entry.agent?.expose) return false;
     if (entry.module && !ctx.grants.modules.has(entry.module)) return false;
     if (entry.permission && !ctx.grants.permissions.has(entry.permission)) return false;
     return true;
   });
+}
+
+/** The subset of dispatchable entries that are also agent tools: what the
+ *  model may be offered. */
+export function visibleEntries(catalog: Catalog, ctx: CallerContext): CatalogEntry[] {
+  return dispatchableEntries(catalog, ctx).filter((entry) => entry.agent?.expose);
 }
 
 /** 'invoices.send' → 'invoices_send' (most SDKs reject dots in tool names). */

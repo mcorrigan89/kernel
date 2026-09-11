@@ -391,8 +391,12 @@ false }`. Never dispatch from a rule outside the engine; never raise the
   repository keeps the column mapping, `syncChildren` owns only the loop.
 - `encodeCursor(createdAt, id)` / `decodeCursor(cursor)` — opaque keyset
   pagination cursors. Don't hand-roll offset paging.
-- `visibleEntries(catalog, ctx)` — the grants-filtered catalog slice both the
-  agent and MCP surfaces are built from.
+- `dispatchableEntries(catalog, ctx)` — the grants-filtered catalog slice:
+  everything this caller may dispatch, whatever the transport. What a UI
+  asks before showing a button.
+- `visibleEntries(catalog, ctx)` — the agent-exposed subset of that; both the
+  agent and MCP surfaces are built from it. Don't use it to decide what a
+  person may do — an entry that isn't a tool (a file upload) is still theirs.
 - `ruleRefs(definition)` — the facts and commands a rule references,
   deduplicated. The extraction walk behind any rule index — never re-walk
   the conditions AST by hand.
