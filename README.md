@@ -749,6 +749,77 @@ The evaluator is deterministic and fails closed: a missing fact fails every
 operator, including `!=` — a fact with no answer must never waive a check —
 and the per-check trail makes every verdict explainable in a dry run.
 
+## Facts as data: `@mcorrigan89/kernel/facts`
+
+The rules layer types the fact vocabulary at compile time. This layer makes
+the same vocabulary a stored, validated document — so a tenant adds a fact
+as a row, not a release — while both sources stay ONE registry to every
+consumer. A fact is a named, typed value about a subject plus the recipe
+that produces it; two recipes ship (`code`, `path`), two are reserved
+(`formula`, `derived`).
+
+```ts
+import {
+  codeFacts,
+  factCatalog,
+  factsModule,
+  resolveFacts,
+  subject,
+  toFacts,
+  type FactGraph,
+} from '@mcorrigan89/kernel/facts';
+
+// code facts: the typed registry + ONE resolver per key, total
+const INVOICE = subject<InvoiceDTO>('invoice');
+const invoiceCode = codeFacts(INVOICE, invoiceFacts, {
+  'invoice.status': (i) => i.status ?? null,
+  'invoice.is_overdue': (i) => i.dueAt < new Date(),
+});
+
+// the graph: what a path may name, and how to load/read it — through the
+// query bus, so fact resolution inherits tenancy and permissions
+const graph: FactGraph = {
+  properties: {
+    invoice: {
+      customer: { kind: 'ref', subject: 'customer', label: 'Customer' },
+      total_cents: { kind: 'scalar', type: 'money', label: 'Total' },
+    },
+    customer: { city: { kind: 'scalar', type: 'string', label: 'City' } },
+  },
+  root: (ctx, ref) => loadInvoice(ctx, ref.id),
+  read: (ctx, node, property) => readProperty(ctx, node, property),
+};
+
+// the packaged domain: facts.list / get / paths / define / remove / explain
+const facts = factsModule({
+  kit,
+  repository: prismaFactRepository(prisma), // stored definitions, tenant-scoped
+  code: [invoiceCode],
+  graph: () => graph,
+  context: (payload) => orgContext(payload),
+  dependents: (key) => referrersOf(key), // rules, reports, gates — remove() is refused while any exist
+});
+composeModules(buses, [...modules, facts.module]);
+
+// a stored definition — what facts.define accepts from a UI or an agent:
+// { key: 'customer.city', subject: 'invoice', type: 'string', label: 'Customer city',
+//   recipe: { kind: 'path', steps: [{ property: 'customer' }, { property: 'city' }] } }
+// the path is checked against the catalog and the type against what it yields
+
+// resolution: subjects in, OUTCOMES out — resolved / absent / abstained / error
+const { catalog } = await facts.catalogFor(payload);
+const [resolution] = await resolveFacts({ graph, catalog }, ctx, [{ subject: 'invoice', id }]);
+const verdict = evaluate(rule.conditions, toFacts(resolution.outcomes)); // fails closed as before
+// annotateChecks(verdict.checks, resolution.outcomes) says WHY a check failed;
+// resolution.versions pins which definition produced each value
+```
+
+`definition.ts`/`path.ts`/`catalog.ts` import zod only — a browser builder
+validates a draft definition with the same schema and path check the server
+enforces. `factVersion` hashes a definition's meaning (subject, type,
+recipe, enum domain — never labels), so evaluation records and stored values
+can name the exact definition they read.
+
 ## The conversation loop: an adapter and a prompt, not a loop
 
 The agent iteration protocol (tool_use/tool_result bookkeeping, parallel

@@ -11,6 +11,7 @@
 
 import { z } from 'zod';
 import { conditions } from './conditions.js';
+import type { FactValueType } from './facts.js';
 
 /** One action: a command the rule dispatches when it matches.
  *
@@ -113,6 +114,10 @@ export function ruleRefs(definition: RuleDefinition): { facts: string[]; command
 export interface FactDescriptor {
   name: string;
   label: string;
-  type: 'string' | 'number' | 'boolean' | 'string[]' | 'number[]';
+  type: FactValueType;
   description: string;
+  /** the finite value domain, when known — dropdowns instead of free text */
+  enumValues?: string[] | undefined;
+  /** what the fact is about ('record', 'invoice') — set by the facts layer */
+  subject?: string | undefined;
 }

@@ -47,6 +47,7 @@ export {
   type FactDef,
   type FactRegistry,
   type FactsOf,
+  type FactValueFor,
   type FactValueType,
   type TypedRule,
 } from './facts.js';

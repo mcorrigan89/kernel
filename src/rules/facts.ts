@@ -21,7 +21,21 @@
 import type { Conditions, Facts } from './conditions.js';
 import type { FactDescriptor, RuleAction, RuleLike } from './rule.js';
 
-export type FactValueType = 'string' | 'number' | 'boolean' | 'string[]' | 'number[]';
+/** every value type a fact may declare. `integer` and `money` (minor units,
+ *  e.g. cents) are numbers with a stricter domain; `datetime`/`date` are
+ *  ISO-8601 strings (or Dates in-process) the evaluator orders as
+ *  timestamps. The facts layer (facts/definition.ts) mirrors this union as a
+ *  zod enum — the two are checked against each other at compile time. */
+export type FactValueType =
+  | 'string'
+  | 'number'
+  | 'integer'
+  | 'money'
+  | 'boolean'
+  | 'datetime'
+  | 'date'
+  | 'string[]'
+  | 'number[]';
 
 export interface FactDef {
   type: FactValueType;
@@ -52,8 +66,9 @@ export function defineFacts<const F extends FactRegistry>(facts: F): F {
 // changes, this table must move with it):
 //
 //   every kind   exists (no value — "did this fact resolve?")
-//   number       == != > >= < <=  ·  in (number[])
+//   number       == != > >= < <=  ·  in (number[])     (integer, money too)
 //   string       == != contains (case-sensitive)  ·  in (string[])
+//   datetime     == != > >= < <=  against an ISO-8601 string   (date too)
 //   boolean      == !=
 //   T[]          contains (one T — structural membership)
 //
@@ -62,7 +77,7 @@ export function defineFacts<const F extends FactRegistry>(facts: F): F {
 
 type ConditionFor<K, T extends FactValueType> =
   | { fact: K; op: 'exists' } // every kind: "did this fact resolve at all?"
-  | (T extends 'number'
+  | (T extends 'number' | 'integer' | 'money'
       ?
           | { fact: K; op: '==' | '!=' | '>' | '>=' | '<' | '<='; value: number }
           | { fact: K; op: 'in'; value: number[] }
@@ -70,13 +85,15 @@ type ConditionFor<K, T extends FactValueType> =
         ?
             | { fact: K; op: '==' | '!=' | 'contains'; value: string }
             | { fact: K; op: 'in'; value: string[] }
-        : T extends 'boolean'
-          ? { fact: K; op: '==' | '!='; value: boolean }
-          : T extends 'string[]'
-            ? { fact: K; op: 'contains'; value: string }
-            : T extends 'number[]'
-              ? { fact: K; op: 'contains'; value: number }
-              : never);
+        : T extends 'datetime' | 'date'
+          ? { fact: K; op: '==' | '!=' | '>' | '>=' | '<' | '<='; value: string }
+          : T extends 'boolean'
+            ? { fact: K; op: '==' | '!='; value: boolean }
+            : T extends 'string[]'
+              ? { fact: K; op: 'contains'; value: string }
+              : T extends 'number[]'
+                ? { fact: K; op: 'contains'; value: number }
+                : never);
 
 /** The discriminated union of every legal condition over a registry — the
  *  autocomplete surface. Annotate with it directly, or get it inferred via
@@ -117,15 +134,18 @@ export function rulesFrom<F extends FactRegistry>(_facts: F, rules: TypedRule<F>
   return rules;
 }
 
-type FactValue<T extends FactValueType> = T extends 'string'
+/** the in-process value a declared type admits — what a resolver returns */
+export type FactValueFor<T extends FactValueType> = T extends 'string'
   ? string
-  : T extends 'number'
+  : T extends 'number' | 'integer' | 'money'
     ? number
     : T extends 'boolean'
       ? boolean
-      : T extends 'string[]'
-        ? string[]
-        : number[];
+      : T extends 'datetime' | 'date'
+        ? string | Date
+        : T extends 'string[]'
+          ? string[]
+          : number[];
 
 /** The TYPED fact bag: every registered fact, with its declared type —
  *  `| null` because "could not be resolved" is a first-class answer (the
@@ -134,7 +154,7 @@ type FactValue<T extends FactValueType> = T extends 'string'
  *  omit), a wrong type is a compile error, an unregistered key is a compile
  *  error. Use it for dry-run occurrences and resolver outputs alike. */
 export type FactsOf<F extends FactRegistry> = {
-  [K in keyof F]: FactValue<F[K]['type']> | null;
+  [K in keyof F]: FactValueFor<F[K]['type']> | null;
 };
 
 /** Force a source shape (an entity, a DTO, a row) to conform to the

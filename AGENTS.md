@@ -13,18 +13,19 @@ A `Catalog` holds every operation's metadata (name, schemas, permission).
 
 ## Entry points
 
-| Import                               | Gives you                                                                                                                                                         |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@mcorrigan89/kernel`                | everything core: buses, catalog, middleware, entities, errors, modules, adapters                                                                                  |
-| `@mcorrigan89/kernel/actors`         | the five-actor preset (`user`/`agent`/`rule`/`system`/`seed`) — a side-effect import                                                                              |
-| `@mcorrigan89/kernel/registry`       | the `ActorRegistry` declaration site — the ONLY correct augmentation target for custom vocabularies                                                               |
-| `@mcorrigan89/kernel/agent`          | `agentTools`, `executeEntry`, `anthropicTools`, `TOOL_DISCIPLINE_PROMPT` — the grants-filtered tool inventory + the SDK adapter and prompt for conversation loops |
-| `@mcorrigan89/kernel/mcp`            | `mcpTools`, `handleMcpToolCall` — the same inventory, MCP-shaped                                                                                                  |
-| `@mcorrigan89/kernel/rules`          | governed automations: evaluator + typed fact registries (pure, browser-safe), `AutomationEngine`, and the packaged `rulesModule`                                  |
-| `@mcorrigan89/kernel/audit`          | the packaged audit domain: `auditModule` (list + explain over the event log), readers                                                                             |
-| `@mcorrigan89/kernel/event-sourcing` | opt-in per-aggregate ES: `EventSourcedEntity`, `applies` fold, repository, snapshots, checkpoints                                                                 |
-| `@mcorrigan89/kernel/projections`    | rebuildable read models: `defineProjection`, `ProjectionRunner`                                                                                                   |
-| `@mcorrigan89/kernel/testing`        | `makeCtx`, `grantsFor`, `captureEventBus` — spec helpers                                                                                                          |
+| Import                               | Gives you                                                                                                                                                                       |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@mcorrigan89/kernel`                | everything core: buses, catalog, middleware, entities, errors, modules, adapters                                                                                                |
+| `@mcorrigan89/kernel/actors`         | the five-actor preset (`user`/`agent`/`rule`/`system`/`seed`) — a side-effect import                                                                                            |
+| `@mcorrigan89/kernel/registry`       | the `ActorRegistry` declaration site — the ONLY correct augmentation target for custom vocabularies                                                                             |
+| `@mcorrigan89/kernel/agent`          | `agentTools`, `executeEntry`, `anthropicTools`, `TOOL_DISCIPLINE_PROMPT` — the grants-filtered tool inventory + the SDK adapter and prompt for conversation loops               |
+| `@mcorrigan89/kernel/mcp`            | `mcpTools`, `handleMcpToolCall` — the same inventory, MCP-shaped                                                                                                                |
+| `@mcorrigan89/kernel/rules`          | governed automations: evaluator + typed fact registries (pure, browser-safe), `AutomationEngine`, and the packaged `rulesModule`                                                |
+| `@mcorrigan89/kernel/facts`          | facts as DATA: `factDefinition` + path recipes over a `PropertyCatalog`, `codeFacts`/`factCatalog` (the merged registry), `resolveFacts` → outcomes, the packaged `factsModule` |
+| `@mcorrigan89/kernel/audit`          | the packaged audit domain: `auditModule` (list + explain over the event log), readers                                                                                           |
+| `@mcorrigan89/kernel/event-sourcing` | opt-in per-aggregate ES: `EventSourcedEntity`, `applies` fold, repository, snapshots, checkpoints                                                                               |
+| `@mcorrigan89/kernel/projections`    | rebuildable read models: `defineProjection`, `ProjectionRunner`                                                                                                                 |
+| `@mcorrigan89/kernel/testing`        | `makeCtx`, `grantsFor`, `captureEventBus` — spec helpers                                                                                                                        |
 
 ## Rules — do not violate these
 
@@ -331,6 +332,19 @@ false }`. Never dispatch from a rule outside the engine; never raise the
   closed on null; an omitted key hides the unresolved state from the types).
   Adding a fact to a registry will break its adapters until they map it —
   that is the feature, not a nuisance.
+  If the app wires `factsModule` (`@mcorrigan89/kernel/facts`), the fact
+  vocabulary is the MERGED catalog: code facts registered via
+  `codeFacts(subject<Shape>('name'), registry, resolvers)` (one resolver per
+  key, total) plus stored `FactDefinition` rows (path recipes over the app's
+  `PropertyCatalog`). Consult `facts.list` / `facts.paths` before defining a
+  fact; define stored facts ONLY through `facts.define` (it validates the
+  path against the catalog and the declared type against what the path
+  yields); never write the definition store directly; never redefine a code
+  key. Resolution goes through `resolveFacts`/`resolveLoaded` and yields
+  OUTCOMES (`resolved`/`absent`/`abstained`/`error`) — `toFacts()` is the
+  evaluator's view, `annotateChecks()` explains a trail. Pin
+  `Resolution.versions` into evaluation records. `facts.remove` is refused
+  while `dependents` reports references — fix the referrers, don't bypass.
 - **Read models: bus subscriber vs projection** — reactions with external
   side effects go through the event bus (`m.on(...)`, at-least-once);
   derived query tables go through `@mcorrigan89/kernel/projections`
@@ -397,6 +411,11 @@ false }`. Never dispatch from a rule outside the engine; never raise the
 - `visibleEntries(catalog, ctx)` — the agent-exposed subset of that; both the
   agent and MCP surfaces are built from it. Don't use it to decide what a
   person may do — an entry that isn't a tool (a file upload) is still theirs.
+- `checkPath(subject, recipe, catalog)` / `reachablePaths(subject, catalog)` —
+  validate a path fact against the property catalog, or list what one may
+  name. Never walk a PropertyCatalog by hand.
+- `factVersion(definition)` — the content hash of a fact definition's
+  MEANING (labels excluded). The version evaluation records pin.
 - `ruleRefs(definition)` — the facts and commands a rule references,
   deduplicated. The extraction walk behind any rule index — never re-walk
   the conditions AST by hand.
