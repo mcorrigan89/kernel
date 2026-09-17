@@ -347,6 +347,15 @@ false }`. Never dispatch from a rule outside the engine; never raise the
   while `dependents` reports references — fix the referrers, don't bypass;
   `facts.retire` is the way to take a fact out of the authoring vocabulary
   while what reads it keeps resolving. Consult `facts.usage` before editing.
+  FORMULA facts (`recipe: { kind: 'formula', expression }`) are typed
+  expressions over the subject's other facts — arithmetic, comparison,
+  and/or/not, days_since/days_between/now, coalesce/if/case, count/sum/avg/
+  min/max over the subject's collections (`count(inspections where status ==
+'Failed')`). Dotted names are facts, bare names are item properties inside
+  an aggregate. Null propagates (absent in → absent out); coalesce/case-else
+  stop it. Always `facts.preview` a draft before `facts.define`; never hand-
+  parse an expression — `parseExpression`/`inferType`/`expressionRefs` are
+  the one grammar, and they run in the browser too.
 - **Read models: bus subscriber vs projection** — reactions with external
   side effects go through the event bus (`m.on(...)`, at-least-once);
   derived query tables go through `@mcorrigan89/kernel/projections`

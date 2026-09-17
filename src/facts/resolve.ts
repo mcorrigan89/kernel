@@ -30,6 +30,13 @@ import type { CallerContext } from '../context.js';
 import type { ConditionCheck, Facts } from '../rules/conditions.js';
 import type { FactType } from './definition.js';
 import type { CatalogedFact, FactCatalog } from './catalog.js';
+import {
+  ExpressionError,
+  evaluateExpression,
+  expressionRefs,
+  parseExpression,
+  type EvalEnv,
+} from './expression.js';
 import type { PropertyCatalog } from './path.js';
 
 export type Outcome =
@@ -119,7 +126,7 @@ async function resolveNode(
   deps: FactResolverDeps,
   ctx: CallerContext,
   ref: SubjectRef,
-  root: unknown,
+  rootValue: unknown,
   options: ResolveOptions,
 ): Promise<Resolution> {
   const wanted = options.keys ? new Set(options.keys) : null;
@@ -129,9 +136,9 @@ async function resolveNode(
 
   const outcomes: Record<string, Outcome> = {};
   const versions: Record<string, string> = {};
-  const loadError = (root as { __error?: string } | null)?.__error;
+  const loadError = (rootValue as { __error?: string } | null)?.__error;
   const missing: Outcome | null =
-    root === null || root === undefined
+    rootValue === null || rootValue === undefined
       ? { status: 'error', error: 'subject not found' }
       : loadError
         ? { status: 'error', error: `load failed: ${loadError}` }
@@ -139,12 +146,12 @@ async function resolveNode(
 
   // one memo per resolution: (node value, property) → the read, so facts
   // sharing a path prefix walk it once and the graph sees one read per edge
-  const memo = new Map<unknown, Map<string, Promise<unknown>>>();
+  const reads = new Map<unknown, Map<string, Promise<unknown>>>();
   const read = (node: Node, property: string): Promise<unknown> => {
-    let perNode = memo.get(node.value);
+    let perNode = reads.get(node.value);
     if (!perNode) {
       perNode = new Map();
-      memo.set(node.value, perNode);
+      reads.set(node.value, perNode);
     }
     let pending = perNode.get(property);
     if (!pending) {
@@ -154,10 +161,32 @@ async function resolveNode(
     return pending;
   };
 
+  // each fact resolves once per resolution — a formula pulls its inputs
+  // through the same memo, whether or not they were requested
+  const memo = new Map<string, Promise<Outcome>>();
+  const resolving = new Set<string>();
+  const root: Node = { subject: ref.subject, value: rootValue };
+  const resolveOne = (key: string): Promise<Outcome> => {
+    const hit = memo.get(key);
+    if (hit) return hit;
+    const fact = deps.catalog.get(key);
+    if (!fact || fact.definition.subject !== ref.subject) {
+      return Promise.resolve({ status: 'error', error: `unknown fact '${key}'` });
+    }
+    if (resolving.has(key)) {
+      return Promise.resolve({ status: 'error', error: 'circular reference' });
+    }
+    resolving.add(key);
+    const pending = resolveFact(fact, root, deps, ctx, read, resolveOne).finally(() =>
+      resolving.delete(key),
+    );
+    memo.set(key, pending);
+    return pending;
+  };
+
   for (const fact of facts) {
     versions[fact.definition.key] = fact.version;
-    outcomes[fact.definition.key] =
-      missing ?? (await resolveFact(fact, { subject: ref.subject, value: root }, deps, read));
+    outcomes[fact.definition.key] = missing ?? (await resolveOne(fact.definition.key));
   }
   return { ref, outcomes, versions };
 }
@@ -166,7 +195,9 @@ async function resolveFact(
   fact: CatalogedFact,
   root: Node,
   deps: FactResolverDeps,
+  ctx: CallerContext,
   read: (node: Node, property: string) => Promise<unknown>,
+  resolveOne: (key: string) => Promise<Outcome>,
 ): Promise<Outcome> {
   const { definition } = fact;
   try {
@@ -199,10 +230,54 @@ async function resolveFact(
         }
         return { status: 'error', error: 'path ended on a subject' };
       }
+      case 'formula': {
+        // pre-resolve everything the expression reads, then evaluate
+        // synchronously: inputs are facts of this subject (through the memo)
+        // and the subject's collections with the item properties named
+        const expr = parseExpression(definition.recipe.expression);
+        const refs = expressionRefs(expr);
+        const inputs = new Map<string, unknown>();
+        for (const key of refs.facts) {
+          const outcome = await resolveOne(key);
+          if (outcome.status === 'error') {
+            return { status: 'error', error: `${key}: ${outcome.error}` };
+          }
+          if (outcome.status === 'resolved') inputs.set(key, outcome.value);
+        }
+        const collections = new Map<string, Record<string, unknown>[]>();
+        for (const { name, properties } of refs.collections) {
+          const property = deps.graph.properties[root.subject]?.[name];
+          if (property?.kind !== 'collection') {
+            return { status: 'error', error: `'${name}' is not a collection` };
+          }
+          const raw = await read(root, name);
+          const items = Array.isArray(raw) ? raw : [];
+          const rows: Record<string, unknown>[] = [];
+          for (const item of items) {
+            const row: Record<string, unknown> = {};
+            for (const prop of properties) {
+              row[prop] = await deps.graph.read(
+                ctx,
+                { subject: property.subject, value: item },
+                prop,
+              );
+            }
+            rows.push(row);
+          }
+          collections.set(name, rows);
+        }
+        const env: EvalEnv = {
+          fact: (key) => inputs.get(key),
+          items: (name) => collections.get(name) ?? [],
+          now: new Date(),
+        };
+        return typed(evaluateExpression(expr, env), definition.type);
+      }
       default:
         return { status: 'error', error: 'unknown recipe' };
     }
   } catch (error) {
+    if (error instanceof ExpressionError) return { status: 'error', error: error.message };
     return { status: 'error', error: describe(error) };
   }
 }

@@ -287,6 +287,86 @@ describe('the merged catalog', () => {
   });
 });
 
+describe('formula facts in the catalog', () => {
+  const formula = (key: string, expression: string, type = 'number') =>
+    factDefinition.parse({
+      key,
+      subject: 'invoice',
+      type,
+      label: key,
+      recipe: { kind: 'formula', expression },
+    });
+
+  it('types a formula against the other facts and records what it reads; a formula may read a formula', () => {
+    const catalog = factCatalog({
+      code: [invoiceCode],
+      definitions: [
+        cityFact,
+        formula('invoice.total_dollars', 'invoice.total_cents / 100'),
+        formula('invoice.big', 'invoice.total_dollars > 100', 'boolean'),
+        formula('invoice.line_share', 'invoice.line_count / 10'),
+      ],
+      properties,
+    });
+    expect(catalog.problems).toEqual([]);
+    expect(catalog.get('invoice.total_dollars')?.reads).toEqual(['invoice.total_cents']);
+    expect(catalog.get('invoice.big')?.reads).toEqual(['invoice.total_dollars']);
+  });
+
+  it('a formula with a bad expression, an unknown fact, a type mismatch, or a cycle is a named problem', () => {
+    const catalog = factCatalog({
+      code: [invoiceCode],
+      definitions: [
+        formula('invoice.broken', 'invoice.total_cents +'),
+        formula('invoice.unknown', 'invoice.nope * 2'),
+        formula('invoice.mistyped', 'invoice.is_sent and true'),
+        formula('invoice.a', 'invoice.b + 1'),
+        formula('invoice.b', 'invoice.a + 1'),
+        formula('invoice.fine', 'invoice.total_cents * 2', 'money'),
+      ],
+      properties,
+    });
+    expect(catalog.facts.map((f) => f.definition.key)).toContain('invoice.fine');
+    expect(catalog.problems).toEqual([
+      { key: 'invoice.broken', reason: 'unexpected end of expression' },
+      { key: 'invoice.unknown', reason: "unknown fact 'invoice.nope'" },
+      { key: 'invoice.mistyped', reason: "formula yields 'boolean', definition declares 'number'" },
+      { key: 'invoice.a', reason: 'circular reference between formulas' },
+      { key: 'invoice.b', reason: 'circular reference between formulas' },
+    ]);
+  });
+
+  it('resolves formulas over resolved inputs and collections; an absent input is an absent result', async () => {
+    const catalog = factCatalog({
+      code: [invoiceCode],
+      definitions: [
+        cityFact,
+        formula('invoice.total_dollars', 'invoice.total_cents / 100'),
+        formula(
+          'invoice.big_in_eureka',
+          "customer.city == 'Eureka' and invoice.total_dollars > 100",
+          'boolean',
+        ),
+        formula('invoice.in_eureka', "customer.city == 'Eureka'", 'boolean'),
+        formula('invoice.a_lines', "count(lines where sku == 'A')", 'integer'),
+      ],
+      properties,
+    });
+    const [a, b] = await resolveFacts({ graph, catalog }, ctx, [
+      { subject: 'invoice', id: 'inv-1' },
+      { subject: 'invoice', id: 'inv-2' },
+    ]);
+    expect(a!.outcomes['invoice.total_dollars']).toEqual({ status: 'resolved', value: 120 });
+    expect(a!.outcomes['invoice.big_in_eureka']).toEqual({ status: 'resolved', value: true });
+    expect(a!.outcomes['invoice.a_lines']).toEqual({ status: 'resolved', value: 1 });
+    // inv-2 has no address → city absent → a formula over it is absent, not an
+    // error; three-valued logic still lets a decided side win (5 > 100 is false)
+    expect(b!.outcomes['invoice.in_eureka']).toEqual({ status: 'absent' });
+    expect(b!.outcomes['invoice.big_in_eureka']).toEqual({ status: 'resolved', value: false });
+    expect(b!.outcomes['invoice.a_lines']).toEqual({ status: 'resolved', value: 0 });
+  });
+});
+
 describe('resolution — outcomes under the bag', () => {
   const catalog = factCatalog({
     code: [invoiceCode],

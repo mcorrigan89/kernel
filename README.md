@@ -814,7 +814,26 @@ const verdict = evaluate(rule.conditions, toFacts(resolution.outcomes)); // fail
 // resolution.versions pins which definition produced each value
 ```
 
-`definition.ts`/`path.ts`/`catalog.ts` import zod only — a browser builder
+A **formula** fact is a typed expression over the subject's other facts,
+checked at save against the catalog and resolved in dependency order:
+
+```ts
+// { key: 'record.days_waiting', type: 'integer', recipe: { kind: 'formula',
+//   expression: "days_since(record.submitted_at)" } }
+// { key: 'record.failed_inspections', type: 'integer', recipe: { kind: 'formula',
+//   expression: "count(inspections where status == 'Failed')" } }
+// { key: 'record.tier', type: 'string', recipe: { kind: 'formula',
+//   expression: "case when intake.valuation > 100000 then 'major' else 'minor' end" } }
+```
+
+Arithmetic, comparison, `and`/`or`/`not`, `days_since`/`days_until`/
+`days_between`/`now`, `coalesce`/`if`/`case`, string and list helpers, and
+`count`/`sum`/`avg`/`min`/`max` over a collection with an optional `where`.
+Null propagates — an absent input makes an absent result, and the rules
+evaluator fails closed on it as ever. `facts.preview` checks a draft (type,
+references, and a live value against a subject) before `facts.define`.
+
+`definition.ts`/`path.ts`/`catalog.ts`/`expression.ts` import zod only — a browser builder
 validates a draft definition with the same schema and path check the server
 enforces. `factVersion` hashes a definition's meaning (subject, type,
 recipe, enum domain — never labels), so evaluation records and stored values

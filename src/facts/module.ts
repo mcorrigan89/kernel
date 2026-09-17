@@ -9,10 +9,13 @@
 //                              and version
 //   facts.paths                what a path may name from a subject — the
 //                              "add a field from…" list, typed
-//   facts.define               create or replace a stored definition; the
-//                              path is checked against the property catalog
-//                              and the declared type against what it yields,
-//                              so an invalid fact cannot exist
+//   facts.define               create or replace a stored definition; a path
+//                              is checked against the property catalog, a
+//                              formula parsed and typed against the other
+//                              facts, and the declared type against what the
+//                              recipe yields — so an invalid fact cannot exist
+//   facts.preview              check a DRAFT: what it yields, what it reads,
+//                              and (given a subject id) its value right now
 //   facts.retire / restore     take a stored definition out of the authoring
 //                              vocabulary WITHOUT breaking what reads it —
 //                              retired facts still resolve
@@ -37,15 +40,24 @@ import type { CallerContext } from '../context.js';
 import { DomainError } from '../domain/error.js';
 import { defineModule, type KernelModule } from '../module.js';
 import type { MessageKit } from '../messages.js';
-import { factCatalog, validateDefinition, type CodeFactSet, type FactCatalog } from './catalog.js';
+import {
+  factCatalog,
+  inferDefinitionType,
+  typeScopeFor,
+  validateDefinition,
+  type CodeFactSet,
+  type FactCatalog,
+} from './catalog.js';
 import {
   factDefinition,
   factRecipe,
   factType,
   factVersion,
+  formulaRecipe,
   pathRecipe,
   type FactDefinition,
 } from './definition.js';
+import { expressionRefs, parseExpression } from './expression.js';
 import { reachablePaths } from './path.js';
 import { resolveFacts, type FactGraph } from './resolve.js';
 
@@ -121,7 +133,16 @@ export interface FactsModuleOptions {
   permissions?: { read?: string; write?: string };
   names?: Partial<
     Record<
-      'list' | 'get' | 'paths' | 'define' | 'remove' | 'retire' | 'restore' | 'usage' | 'explain',
+      | 'list'
+      | 'get'
+      | 'paths'
+      | 'define'
+      | 'preview'
+      | 'remove'
+      | 'retire'
+      | 'restore'
+      | 'usage'
+      | 'explain',
       string
     >
   >;
@@ -223,17 +244,48 @@ export function factsModule(options: FactsModuleOptions) {
     agent: { expose: true, ruleAction: false },
   }) {}
 
+  /** what a builder or an agent may author: paths and formulas (code
+   *  recipes are registered in code) */
+  const authorableRecipe = z.discriminatedUnion('kind', [pathRecipe, formulaRecipe]);
+
   class DefineFactCommand extends kit.command({
     name: names.define ?? 'facts.define',
     module: moduleKey,
     permission: writePermission,
     description:
-      'Create or replace a stored fact definition. Use facts.paths for legal paths; the declared type ' +
-      'must match what the path yields. Keys of code facts cannot be redefined.',
-    input: factDefinition.omit({ recipe: true }).extend({
-      recipe: pathRecipe.describe('Phase 1: path recipes only'),
-    }),
+      'Create or replace a stored fact definition. A PATH reads one value reachable from the subject ' +
+      '(facts.paths lists them); a FORMULA is an expression over the subject’s other facts — arithmetic, ' +
+      'comparison, and/or/not, days_since()/days_between(), coalesce(), case when … then … else … end, ' +
+      "and count/sum/avg/min/max over the subject’s collections, e.g. count(inspections where status == 'Failed'). " +
+      'Use facts.preview to check a draft first. The declared type must match what the recipe yields. ' +
+      'Keys of code and configuration facts cannot be redefined.',
+    input: factDefinition.omit({ recipe: true }).extend({ recipe: authorableRecipe }),
     output: factDefinitionDTO,
+    agent: { expose: true, ruleAction: false },
+  }) {}
+
+  class PreviewFactQuery extends kit.query({
+    name: names.preview ?? 'facts.preview',
+    module: moduleKey,
+    permission: readPermission,
+    description:
+      'Check a draft recipe without saving: the type it yields, the facts it reads, and — given a ' +
+      'subject id — the value it produces right now. Call before facts.define.',
+    input: z.object({
+      subject: z.string(),
+      recipe: authorableRecipe,
+      /** resolve the draft against this subject to show a value */
+      id: z.string().optional(),
+      scope: z.record(z.string(), z.string()).optional(),
+    }),
+    output: z.object({
+      ok: z.boolean(),
+      /** why the draft is invalid — absent when ok */
+      error: z.string().optional(),
+      type: factType.optional(),
+      reads: z.array(z.string()),
+      outcome: outcomeDTO.optional(),
+    }),
     agent: { expose: true, ruleAction: false },
   }) {}
 
@@ -364,19 +416,42 @@ export function factsModule(options: FactsModuleOptions) {
         if (config.some((c) => c.key === definition.key)) {
           return err(new FactValidationFailed(`'${definition.key}' is defined by configuration`));
         }
-        const invalid = validateDefinition(definition, graph.properties);
+        const { catalog } = await catalogFor(msg.payload, graph);
+        const scope = typeScopeFor(
+          definition.subject,
+          (key) => {
+            const f = catalog.get(key);
+            // a formula may read any settled fact of its subject but itself
+            return f && f.definition.subject === definition.subject && key !== definition.key
+              ? f.definition.type
+              : undefined;
+          },
+          graph.properties,
+        );
+        const invalid = validateDefinition(definition, graph.properties, scope);
         if (invalid) return err(new FactValidationFailed(invalid));
         await repository.save(definition, msg.payload);
         return ok({ ...definition, version: factVersion(definition), source: 'stored' as const });
       },
     }));
 
+    /** everything that reads a fact: the formulas in the catalog itself, then
+     *  whatever the app indexes (rules, reports, gates…) */
+    async function dependentsOf(key: string, payload: Record<string, unknown>): Promise<string[]> {
+      const { catalog } = await catalogFor(payload);
+      const formulas = catalog.facts
+        .filter((f) => f.reads.includes(key))
+        .map((f) => `fact: ${f.definition.key}`);
+      const app = (await options.dependents?.(key, payload)) ?? [];
+      return [...formulas, ...app];
+    }
+
     m.command(RemoveFactCommand, () => ({
       async handle(msg: InstanceType<typeof RemoveFactCommand>) {
         const { key } = msg.payload;
         const existing = await repository.byKey(key, msg.payload);
         if (!existing) return err(new FactNotFound(`fact '${key}' not found`));
-        const dependents = (await options.dependents?.(key, msg.payload)) ?? [];
+        const dependents = await dependentsOf(key, msg.payload);
         if (dependents.length > 0) return err(new FactInUse(key, dependents));
         await repository.remove(key, msg.payload);
         return ok({ key, removed: true });
@@ -403,7 +478,77 @@ export function factsModule(options: FactsModuleOptions) {
     m.query(FactUsageQuery, () => ({
       async handle(msg: InstanceType<typeof FactUsageQuery>) {
         const { key } = msg.payload;
-        return ok({ key, dependents: (await options.dependents?.(key, msg.payload)) ?? [] });
+        return ok({ key, dependents: await dependentsOf(key, msg.payload) });
+      },
+    }));
+
+    m.query(PreviewFactQuery, () => ({
+      async handle(msg: InstanceType<typeof PreviewFactQuery>) {
+        const { subject, recipe, id, scope: resolutionScope } = msg.payload;
+        const { catalog, graph } = await catalogFor(msg.payload);
+        const typeScope = typeScopeFor(
+          subject,
+          (key) => {
+            const f = catalog.get(key);
+            return f && f.definition.subject === subject ? f.definition.type : undefined;
+          },
+          graph.properties,
+        );
+        let type: FactDefinition['type'] | undefined;
+        try {
+          type = inferDefinitionType({ subject, recipe }, graph.properties, typeScope);
+        } catch (error) {
+          return ok({
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+            reads: [],
+          });
+        }
+        const reads =
+          recipe.kind === 'formula' ? expressionRefs(parseExpression(recipe.expression)).facts : [];
+        if (!id || !type) return ok({ ok: true, type, reads });
+        // resolve the draft as a one-off definition layered on the catalog
+        const draft = factDefinition.parse({
+          key: `preview.draft`,
+          subject,
+          type,
+          label: 'preview',
+          recipe,
+          scope: {},
+        });
+        const withDraft = factCatalog({
+          code: options.code,
+          config: [...(await (options.config?.(msg.payload) ?? []))],
+          definitions: [...(await repository.list(msg.payload)), draft],
+          properties: graph.properties,
+        });
+        const ctx = await options.context(msg.payload);
+        const [resolution] = await resolveFacts(
+          { graph, catalog: withDraft },
+          ctx,
+          [{ subject, id }],
+          {
+            keys: ['preview.draft'],
+            scope: resolutionScope,
+          },
+        );
+        const outcome = resolution?.outcomes['preview.draft'];
+        return ok({
+          ok: true,
+          type,
+          reads,
+          ...(outcome
+            ? {
+                outcome:
+                  outcome.status === 'resolved'
+                    ? {
+                        ...outcome,
+                        value: wireValue(outcome.value) as z.output<ReturnType<typeof z.json>>,
+                      }
+                    : outcome,
+              }
+            : {}),
+        });
       },
     }));
 
@@ -450,6 +595,7 @@ export function factsModule(options: FactsModuleOptions) {
       GetFactQuery,
       FactPathsQuery,
       DefineFactCommand,
+      PreviewFactQuery,
       RemoveFactCommand,
       RetireFactCommand,
       RestoreFactCommand,

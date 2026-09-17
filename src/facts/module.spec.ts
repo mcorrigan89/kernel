@@ -194,6 +194,86 @@ describe('factsModule — facts as data, managed', () => {
     expect(removed._unsafeUnwrapErr()).toBeInstanceOf(FactNotFound);
   });
 
+  it('define accepts a formula, preview checks a draft with a live value, usage names the formulas that read a fact', async () => {
+    const { commandBus, queryBus, ctx, facts } = setup();
+    const M = facts.messages;
+    const preview = await queryBus.send(
+      new M.PreviewFactQuery({
+        subject: 'order',
+        recipe: { kind: 'formula', expression: "if(order.is_big, 'big', 'small')" },
+        id: 'o-1',
+      }),
+      ctx,
+    );
+    expect(preview._unsafeUnwrap()).toEqual({
+      ok: true,
+      type: 'string',
+      reads: ['order.is_big'],
+      outcome: { status: 'resolved', value: 'big' },
+    });
+    const bad = await queryBus.send(
+      new M.PreviewFactQuery({
+        subject: 'order',
+        recipe: { kind: 'formula', expression: 'order.nope + 1' },
+      }),
+      ctx,
+    );
+    expect(bad._unsafeUnwrap()).toEqual({
+      ok: false,
+      error: "unknown fact 'order.nope'",
+      reads: [],
+    });
+
+    const defined = await commandBus.send(
+      new M.DefineFactCommand({
+        key: 'order.size',
+        subject: 'order',
+        type: 'string',
+        label: 'Size',
+        recipe: { kind: 'formula', expression: "if(order.is_big, 'big', 'small')" },
+      }),
+      ctx,
+    );
+    expect(defined._unsafeUnwrap()).toMatchObject({ key: 'order.size', source: 'stored' });
+    const mistyped = await commandBus.send(
+      new M.DefineFactCommand({
+        key: 'order.size2',
+        subject: 'order',
+        type: 'number',
+        label: 'x',
+        recipe: { kind: 'formula', expression: "if(order.is_big, 'big', 'small')" },
+      }),
+      ctx,
+    );
+    expect(mistyped._unsafeUnwrapErr().message).toBe(
+      "formula yields 'string', definition declares 'number'",
+    );
+
+    const explained = await queryBus.send(
+      new M.ExplainFactsQuery({ subject: 'order', id: 'o-2' }),
+      ctx,
+    );
+    expect(explained._unsafeUnwrap().outcomes['order.size']).toEqual({
+      status: 'resolved',
+      value: 'small',
+    });
+    const usage = await queryBus.send(new M.FactUsageQuery({ key: 'order.is_big' }), ctx);
+    expect(usage._unsafeUnwrap().dependents).toEqual(['fact: order.size']);
+    // a stored input of a formula cannot be removed while the formula reads it
+    await commandBus.send(
+      new M.DefineFactCommand({
+        key: 'order.size_len',
+        subject: 'order',
+        type: 'integer',
+        label: 'Size length',
+        recipe: { kind: 'formula', expression: 'len(order.size)' },
+      }),
+      ctx,
+    );
+    const refused = await commandBus.send(new M.RemoveFactCommand({ key: 'order.size' }), ctx);
+    expect((refused._unsafeUnwrapErr() as FactInUse).dependents).toEqual(['fact: order.size_len']);
+  });
+
   it('paths lists what a builder may offer from a subject', async () => {
     const { queryBus, ctx, facts } = setup();
     const r = await queryBus.send(new facts.messages.FactPathsQuery({ subject: 'order' }), ctx);

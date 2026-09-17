@@ -27,6 +27,7 @@ export {
   factRecipe,
   factType,
   factVersion,
+  formulaRecipe,
   inScope,
   pathRecipe,
   pathStep,
@@ -34,6 +35,7 @@ export {
   type FactDefinitionInput,
   type FactRecipe,
   type FactType,
+  type FormulaRecipe,
   type PathRecipe,
 } from './definition.js';
 export {
@@ -47,7 +49,9 @@ export {
 export {
   codeFacts,
   factCatalog,
+  inferDefinitionType,
   subject,
+  typeScopeFor,
   validateDefinition,
   type CatalogedFact,
   type CodeFactSet,
@@ -59,6 +63,20 @@ export {
   type FactSource,
   type Subject,
 } from './catalog.js';
+export {
+  evaluateExpression,
+  ExpressionError,
+  expressionRefs,
+  inferType,
+  MAX_EXPRESSION_LENGTH,
+  parseExpression,
+  type AggregateFn,
+  type BinaryOp,
+  type EvalEnv,
+  type Expr,
+  type ExpressionRefs,
+  type TypeScope,
+} from './expression.js';
 export {
   annotateChecks,
   conforms,

@@ -19,7 +19,10 @@
 //              record → applicant → mailing_city. Validated at save against
 //              the catalog (unknown property, wrong terminal type, selecting
 //              one row from a collection) so an invalid path cannot exist.
-//   formula  — (phase 2) an expression over other facts
+//   formula  — an EXPRESSION over other facts of the subject (expression.ts):
+//              arithmetic, comparison, dates, case, aggregates over the
+//              subject's collections. Parsed and TYPED at save against the
+//              catalog, so a formula naming a missing fact cannot exist.
 //   derived  — (phase 5) declared inputs + a prompt, through the app's Deriver
 //
 // VERSIONING — `factVersion(def)` is a content hash of what changes MEANING
@@ -78,11 +81,21 @@ export const pathRecipe = z.object({
   steps: z.array(pathStep).min(1).max(6).describe('Walked from the subject, in order'),
 });
 
-/** the recipe union — a discriminator with reserved arms: a later grammar's
+export const formulaRecipe = z.object({
+  kind: z.literal('formula'),
+  expression: z
+    .string()
+    .min(1)
+    .max(2000)
+    .describe("An expression over the subject's facts, e.g. days_since(record.submitted_at) > 30"),
+});
+
+/** the recipe union — a discriminator with a reserved arm: a later grammar's
  *  document is a parse failure naming the kind, never a silent misread */
-export const factRecipe = z.discriminatedUnion('kind', [codeRecipe, pathRecipe]);
+export const factRecipe = z.discriminatedUnion('kind', [codeRecipe, pathRecipe, formulaRecipe]);
 export type FactRecipe = z.output<typeof factRecipe>;
 export type PathRecipe = z.output<typeof pathRecipe>;
+export type FormulaRecipe = z.output<typeof formulaRecipe>;
 
 export const factDefinition = z.object({
   key: factKey,

@@ -19,7 +19,20 @@
 
 import type { FactRegistry, FactsOf } from '../rules/facts.js';
 import type { FactDescriptor } from '../rules/rule.js';
-import { factDefinition, factVersion, inScope, type FactDefinition } from './definition.js';
+import {
+  factDefinition,
+  factVersion,
+  inScope,
+  type FactDefinition,
+  type FactType,
+} from './definition.js';
+import {
+  ExpressionError,
+  expressionRefs,
+  inferType,
+  parseExpression,
+  type TypeScope,
+} from './expression.js';
 import { checkPath, type PropertyCatalog } from './path.js';
 
 /** a resolver as the catalog holds it — the subject shape was checked at
@@ -109,6 +122,8 @@ export interface CatalogedFact {
   version: string;
   /** code facts only */
   resolver?: CodeResolver | undefined;
+  /** the facts a FORMULA reads — the reference index; empty otherwise */
+  reads: string[];
 }
 
 export interface FactCatalog {
@@ -135,27 +150,78 @@ export interface FactCatalogArgs {
   properties?: PropertyCatalog | undefined;
 }
 
+/** The type scope a formula is checked in: the subject's other facts, its
+ *  collections, and every subject's scalar properties. */
+export function typeScopeFor(
+  subject: string,
+  factType: (key: string) => FactType | undefined,
+  properties: PropertyCatalog | undefined,
+): TypeScope {
+  return {
+    fact: factType,
+    collection: (name) => {
+      const p = properties?.[subject]?.[name];
+      return p?.kind === 'collection' ? p.subject : undefined;
+    },
+    property: (of, name) => {
+      const p = properties?.[of]?.[name];
+      return p?.kind === 'scalar' ? p.type : undefined;
+    },
+  };
+}
+
+/** What a recipe YIELDS, before the author declares a type — a path's
+ *  terminal, a formula's inferred type. undefined for code recipes (the
+ *  registry declares those) or when there is no catalog to check against. */
+export function inferDefinitionType(
+  def: Pick<FactDefinition, 'subject' | 'recipe'>,
+  properties: PropertyCatalog | undefined,
+  scope?: TypeScope,
+): FactType | undefined {
+  switch (def.recipe.kind) {
+    case 'code':
+      return undefined;
+    case 'path': {
+      if (!properties) return undefined;
+      const checked = checkPath(def.subject, def.recipe, properties);
+      if (!checked.ok) throw new ExpressionError(checked.reason);
+      return checked.type;
+    }
+    case 'formula':
+      if (!scope) return undefined;
+      return inferType(parseExpression(def.recipe.expression), scope);
+  }
+}
+
 /** Validate ONE definition the way the catalog will: the recipe against the
- *  property catalog, the declared type against the path's terminal type. A
- *  null return is a valid definition. This is the save-time check the
- *  packaged module runs, exported so a builder can run it on a draft. */
+ *  property catalog (and, for a formula, the type scope), the declared type
+ *  against what the recipe yields. A null return is a valid definition. This
+ *  is the save-time check the packaged module runs, exported so a builder
+ *  can run it on a draft. */
 export function validateDefinition(
   def: FactDefinition,
   properties: PropertyCatalog | undefined,
+  scope?: TypeScope,
 ): string | null {
-  switch (def.recipe.kind) {
-    case 'code':
-      return null;
-    case 'path': {
-      if (!properties) return null;
-      const checked = checkPath(def.subject, def.recipe, properties);
-      if (!checked.ok) return checked.reason;
-      if (checked.type !== def.type) {
-        return `path yields '${checked.type}', definition declares '${def.type}'`;
-      }
-      return null;
+  try {
+    const yields = inferDefinitionType(def, properties, scope);
+    if (yields === undefined) return null;
+    if (!compatible(yields, def.type)) {
+      return `${def.recipe.kind} yields '${yields}', definition declares '${def.type}'`;
     }
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
   }
+}
+
+/** a declared type may be as wide as the recipe's family: a formula that
+ *  yields an integer may be declared money or number; never the reverse */
+const NUMERIC = new Set<FactType>(['number', 'integer', 'money']);
+function compatible(yields: FactType, declared: FactType): boolean {
+  if (yields === declared) return true;
+  if (!NUMERIC.has(yields) || !NUMERIC.has(declared)) return false;
+  return declared === 'number' || yields === 'integer';
 }
 
 export function factCatalog(args: FactCatalogArgs): FactCatalog {
@@ -174,6 +240,7 @@ export function factCatalog(args: FactCatalogArgs): FactCatalog {
         source: 'code',
         version: factVersion(definition),
         resolver,
+        reads: [],
       });
     }
   }
@@ -182,6 +249,9 @@ export function factCatalog(args: FactCatalogArgs): FactCatalog {
     ['config', args.config],
     ['stored', args.definitions],
   ];
+  // formulas are checked LAST, against everything else, and against each
+  // other in dependency order — a formula may read a formula, never a cycle
+  const formulas: { source: FactSource; definition: FactDefinition }[] = [];
   for (const [source, definitions] of sources) {
     for (const raw of definitions ?? []) {
       // documents are re-parsed defensively — the schema may have moved since
@@ -210,13 +280,90 @@ export function factCatalog(args: FactCatalogArgs): FactCatalog {
         problems.push({ key: definition.key, reason: 'code recipes are registered in code' });
         continue;
       }
+      if (definition.recipe.kind === 'formula') {
+        // a placeholder claims the key now (duplicates are caught in order);
+        // the real entry lands once its inputs are known
+        byKey.set(definition.key, { definition, source, version: '', reads: [] });
+        formulas.push({ source, definition });
+        continue;
+      }
       const invalid = validateDefinition(definition, args.properties);
       if (invalid) {
         problems.push({ key: definition.key, reason: invalid });
         continue;
       }
-      byKey.set(definition.key, { definition, source, version: factVersion(definition) });
+      byKey.set(definition.key, {
+        definition,
+        source,
+        version: factVersion(definition),
+        reads: [],
+      });
     }
+  }
+
+  // formulas: settle in passes — a formula whose inputs are all settled is
+  // checked and placed; one still waiting on another formula waits a pass;
+  // when a pass settles nothing, what remains is unknown inputs or a cycle
+  const settled = new Set(
+    [...byKey.values()]
+      .filter((f) => f.definition.recipe.kind !== 'formula')
+      .map((f) => f.definition.key),
+  );
+  let pending = formulas;
+  while (pending.length > 0) {
+    const next: typeof pending = [];
+    for (const entry of pending) {
+      const { definition, source } = entry;
+      if (definition.recipe.kind !== 'formula') continue;
+      let refs: ReturnType<typeof expressionRefs>;
+      try {
+        refs = expressionRefs(parseExpression(definition.recipe.expression));
+      } catch (error) {
+        byKey.delete(definition.key);
+        problems.push({
+          key: definition.key,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+        continue;
+      }
+      const waiting = refs.facts.filter((k) => !settled.has(k) && byKey.has(k));
+      if (waiting.length > 0) {
+        next.push(entry);
+        continue;
+      }
+      const scope = typeScopeFor(
+        definition.subject,
+        (key) => {
+          const f = byKey.get(key);
+          return f && settled.has(key) && f.definition.subject === definition.subject
+            ? f.definition.type
+            : undefined;
+        },
+        args.properties,
+      );
+      const invalid = validateDefinition(definition, args.properties, scope);
+      if (invalid) {
+        byKey.delete(definition.key);
+        problems.push({ key: definition.key, reason: invalid });
+        continue;
+      }
+      byKey.set(definition.key, {
+        definition,
+        source,
+        version: factVersion(definition),
+        reads: refs.facts,
+      });
+      settled.add(definition.key);
+    }
+    if (next.length === pending.length) {
+      // no progress: every remaining formula waits on another remaining one
+      for (const { definition } of next) {
+        byKey.delete(definition.key);
+        problems.push({ key: definition.key, reason: 'circular reference between formulas' });
+      }
+      break;
+    }
+    pending = next;
   }
 
   const facts = [...byKey.values()];
