@@ -234,6 +234,7 @@ export function factCatalog(args: FactCatalogArgs): FactCatalog {
         description: definition.description,
         enumValues: definition.enumValues,
         subject: definition.subject,
+        retired: definition.status === 'retired',
       })),
   };
 }

@@ -203,6 +203,7 @@ describe('versions and scope', () => {
     expect(factVersion({ ...cityFact, label: 'City of the customer' })).toBe(v);
     expect(factVersion({ ...cityFact, type: 'number' })).not.toBe(v);
     expect(factVersion(tierFact)).not.toBe(v);
+    expect(factVersion({ ...cityFact, status: 'retired' })).toBe(v); // retirement is not a meaning change
   });
 
   it('a scoped definition is in play only where every scope key matches', () => {
@@ -235,6 +236,7 @@ describe('the merged catalog', () => {
       description: '',
       enumValues: undefined,
       subject: 'invoice',
+      retired: false,
     });
     expect(catalog.problems).toEqual([]);
   });

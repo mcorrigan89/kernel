@@ -120,4 +120,6 @@ export interface FactDescriptor {
   enumValues?: string[] | undefined;
   /** what the fact is about ('record', 'invoice') — set by the facts layer */
   subject?: string | undefined;
+  /** retired facts still resolve but should not be offered for new authoring */
+  retired?: boolean | undefined;
 }

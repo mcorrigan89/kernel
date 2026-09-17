@@ -97,6 +97,11 @@ export const factDefinition = z.object({
   /** on_read: resolved from the subject every time (phase 1 — the only
    *  maintenance shipped); stored: materialized by a projection (phase 4) */
   maintenance: z.enum(['on_read', 'stored']).default('on_read'),
+  /** retired: still in the catalog and still RESOLVES — a rule or report
+   *  that reads it keeps working — but no longer offered for new authoring.
+   *  Retirement is how a fact leaves the vocabulary without going inert;
+   *  deletion is refused while anything references it. */
+  status: z.enum(['active', 'retired']).default('active'),
   /** narrows WHERE the definition applies — { recordTypeId: '…' } for a
    *  form's fields. Every key must match the resolution scope for the fact to
    *  be in play; an empty scope applies everywhere. Tenancy is NOT here: the

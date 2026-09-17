@@ -13,6 +13,10 @@
 //                              path is checked against the property catalog
 //                              and the declared type against what it yields,
 //                              so an invalid fact cannot exist
+//   facts.retire / restore     take a stored definition out of the authoring
+//                              vocabulary WITHOUT breaking what reads it —
+//                              retired facts still resolve
+//   facts.usage                what references a fact — the "used by" view
 //   facts.remove               delete a stored definition — REFUSED while
 //                              anything references it (the app answers what
 //                              does, from its rule/report/gate indexes)
@@ -115,7 +119,12 @@ export interface FactsModuleOptions {
   /** entitlement key (default 'facts') */
   module?: string;
   permissions?: { read?: string; write?: string };
-  names?: Partial<Record<'list' | 'get' | 'paths' | 'define' | 'remove' | 'explain', string>>;
+  names?: Partial<
+    Record<
+      'list' | 'get' | 'paths' | 'define' | 'remove' | 'retire' | 'restore' | 'usage' | 'explain',
+      string
+    >
+  >;
 }
 
 const outcomeDTO = z.discriminatedUnion('status', [
@@ -239,6 +248,40 @@ export function factsModule(options: FactsModuleOptions) {
     agent: { expose: true, ruleAction: false },
   }) {}
 
+  class RetireFactCommand extends kit.command({
+    name: names.retire ?? 'facts.retire',
+    module: moduleKey,
+    permission: writePermission,
+    description:
+      'Retire a stored fact: it stays in the catalog and keeps resolving for the rules and reports that ' +
+      'read it, but is no longer offered when authoring. Use instead of remove when anything references it.',
+    input: z.object({ key: z.string() }),
+    output: factDefinitionDTO,
+    agent: { expose: true, ruleAction: false },
+  }) {}
+
+  class RestoreFactCommand extends kit.command({
+    name: names.restore ?? 'facts.restore',
+    module: moduleKey,
+    permission: writePermission,
+    description: 'Restore a retired stored fact to the authoring vocabulary.',
+    input: z.object({ key: z.string() }),
+    output: factDefinitionDTO,
+    agent: { expose: true, ruleAction: false },
+  }) {}
+
+  class FactUsageQuery extends kit.query({
+    name: names.usage ?? 'facts.usage',
+    module: moduleKey,
+    permission: readPermission,
+    description:
+      'What references a fact — rules, reports, gates, and so on, by name. Consult before editing or ' +
+      'removing one.',
+    input: z.object({ key: z.string() }),
+    output: z.object({ key: z.string(), dependents: z.array(z.string()) }),
+    agent: { expose: true, ruleAction: false },
+  }) {}
+
   class ExplainFactsQuery extends kit.query({
     name: names.explain ?? 'facts.explain',
     module: moduleKey,
@@ -340,6 +383,30 @@ export function factsModule(options: FactsModuleOptions) {
       },
     }));
 
+    const setStatus = async (
+      msg: { payload: Record<string, unknown> & { key: string } },
+      status: FactDefinition['status'],
+    ) => {
+      const existing = await repository.byKey(msg.payload.key, msg.payload);
+      if (!existing) return err(new FactNotFound(`fact '${msg.payload.key}' not found`));
+      const definition = { ...existing, status };
+      await repository.save(definition, msg.payload);
+      return ok({ ...definition, version: factVersion(definition), source: 'stored' as const });
+    };
+    m.command(RetireFactCommand, () => ({
+      handle: (msg: InstanceType<typeof RetireFactCommand>) => setStatus(msg, 'retired'),
+    }));
+    m.command(RestoreFactCommand, () => ({
+      handle: (msg: InstanceType<typeof RestoreFactCommand>) => setStatus(msg, 'active'),
+    }));
+
+    m.query(FactUsageQuery, () => ({
+      async handle(msg: InstanceType<typeof FactUsageQuery>) {
+        const { key } = msg.payload;
+        return ok({ key, dependents: (await options.dependents?.(key, msg.payload)) ?? [] });
+      },
+    }));
+
     m.query(ExplainFactsQuery, () => ({
       async handle(msg: InstanceType<typeof ExplainFactsQuery>) {
         const { catalog, graph } = await catalogFor(msg.payload);
@@ -384,6 +451,9 @@ export function factsModule(options: FactsModuleOptions) {
       FactPathsQuery,
       DefineFactCommand,
       RemoveFactCommand,
+      RetireFactCommand,
+      RestoreFactCommand,
+      FactUsageQuery,
       ExplainFactsQuery,
     },
   };

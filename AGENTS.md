@@ -344,7 +344,9 @@ false }`. Never dispatch from a rule outside the engine; never raise the
   OUTCOMES (`resolved`/`absent`/`abstained`/`error`) — `toFacts()` is the
   evaluator's view, `annotateChecks()` explains a trail. Pin
   `Resolution.versions` into evaluation records. `facts.remove` is refused
-  while `dependents` reports references — fix the referrers, don't bypass.
+  while `dependents` reports references — fix the referrers, don't bypass;
+  `facts.retire` is the way to take a fact out of the authoring vocabulary
+  while what reads it keeps resolving. Consult `facts.usage` before editing.
 - **Read models: bus subscriber vs projection** — reactions with external
   side effects go through the event bus (`m.on(...)`, at-least-once);
   derived query tables go through `@mcorrigan89/kernel/projections`

@@ -170,6 +170,7 @@ describe('factsModule — facts as data, managed', () => {
       description: '',
       recipe: { kind: 'path' as const, steps: [{ property: 'buyer' }, { property: 'vip' }] },
       maintenance: 'on_read' as const,
+      status: 'active' as const,
       scope: {},
     };
     const { queryBus, commandBus, ctx, facts } = setup({ config: () => [vip] });
@@ -229,6 +230,45 @@ describe('factsModule — facts as data, managed', () => {
     expect(repository.definitions.has('order.buyer_vip')).toBe(false);
   });
 
+  it('retire keeps a fact resolving but marks it; restore brings it back; usage names referrers', async () => {
+    const { commandBus, queryBus, ctx, facts } = setup({ dependents: async () => ['rule: r1'] });
+    const M = facts.messages;
+    await commandBus.send(
+      new M.DefineFactCommand({
+        key: 'order.buyer_email',
+        subject: 'order',
+        type: 'string',
+        label: 'Buyer email',
+        recipe: { kind: 'path', steps: [{ property: 'buyer' }, { property: 'email' }] },
+      }),
+      ctx,
+    );
+    const retired = await commandBus.send(
+      new M.RetireFactCommand({ key: 'order.buyer_email' }),
+      ctx,
+    );
+    expect(retired._unsafeUnwrap()).toMatchObject({ status: 'retired', source: 'stored' });
+    // still resolves — nothing that reads it went inert
+    const r = await queryBus.send(new M.ExplainFactsQuery({ subject: 'order', id: 'o-1' }), ctx);
+    expect(r._unsafeUnwrap().outcomes['order.buyer_email']).toEqual({
+      status: 'resolved',
+      value: 'a@x.io',
+    });
+    const listed = await queryBus.send(new M.ListFactsQuery({}), ctx);
+    expect(listed._unsafeUnwrap().facts.find((f) => f.key === 'order.buyer_email')?.status).toBe(
+      'retired',
+    );
+    const usage = await queryBus.send(new M.FactUsageQuery({ key: 'order.buyer_email' }), ctx);
+    expect(usage._unsafeUnwrap()).toEqual({ key: 'order.buyer_email', dependents: ['rule: r1'] });
+    const restored = await commandBus.send(
+      new M.RestoreFactCommand({ key: 'order.buyer_email' }),
+      ctx,
+    );
+    expect(restored._unsafeUnwrap().status).toBe('active');
+    const missing = await commandBus.send(new M.RetireFactCommand({ key: 'order.nope' }), ctx);
+    expect(missing._unsafeUnwrapErr()).toBeInstanceOf(FactNotFound);
+  });
+
   it('explain resolves one subject to outcomes — absent is not error, and the bag holds resolved values only', async () => {
     const { commandBus, queryBus, ctx, facts } = setup();
     const M = facts.messages;
@@ -269,6 +309,7 @@ describe('factsModule — facts as data, managed', () => {
       description: '',
       recipe: { kind: 'path', steps: [{ property: 'buyer' }, { property: 'phone' }] },
       maintenance: 'on_read',
+      status: 'active',
       scope: {},
     });
     const listed = await queryBus.send(new facts.messages.ListFactsQuery({}), ctx);

@@ -790,7 +790,7 @@ const graph: FactGraph = {
   read: (ctx, node, property) => readProperty(ctx, node, property),
 };
 
-// the packaged domain: facts.list / get / paths / define / remove / explain
+// the packaged domain: facts.list / get / paths / define / retire / restore / usage / remove / explain
 const facts = factsModule({
   kit,
   repository: prismaFactRepository(prisma), // stored definitions, tenant-scoped
