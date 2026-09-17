@@ -161,6 +161,38 @@ describe('factsModule — facts as data, managed', () => {
     expect(shadow._unsafeUnwrapErr().message).toBe("'order.is_big' is a code fact");
   });
 
+  it('config-derived definitions are listed as config, resolve, and cannot be defined over or removed', async () => {
+    const vip = {
+      key: 'order.buyer_vip',
+      subject: 'order',
+      type: 'boolean' as const,
+      label: 'VIP buyer',
+      description: '',
+      recipe: { kind: 'path' as const, steps: [{ property: 'buyer' }, { property: 'vip' }] },
+      maintenance: 'on_read' as const,
+      scope: {},
+    };
+    const { queryBus, commandBus, ctx, facts } = setup({ config: () => [vip] });
+    const M = facts.messages;
+    const listed = await queryBus.send(new M.ListFactsQuery({}), ctx);
+    expect(listed._unsafeUnwrap().facts.map((f) => `${f.source}:${f.key}`)).toEqual([
+      'code:order.is_big',
+      'config:order.buyer_vip',
+    ]);
+    const explained = await queryBus.send(
+      new M.ExplainFactsQuery({ subject: 'order', id: 'o-1' }),
+      ctx,
+    );
+    expect(explained._unsafeUnwrap().outcomes['order.buyer_vip']).toEqual({
+      status: 'resolved',
+      value: true,
+    });
+    const shadow = await commandBus.send(new M.DefineFactCommand({ ...vip, label: 'mine' }), ctx);
+    expect(shadow._unsafeUnwrapErr().message).toBe("'order.buyer_vip' is defined by configuration");
+    const removed = await commandBus.send(new M.RemoveFactCommand({ key: 'order.buyer_vip' }), ctx);
+    expect(removed._unsafeUnwrapErr()).toBeInstanceOf(FactNotFound);
+  });
+
   it('paths lists what a builder may offer from a subject', async () => {
     const { queryBus, ctx, facts } = setup();
     const r = await queryBus.send(new facts.messages.FactPathsQuery({ subject: 'order' }), ctx);

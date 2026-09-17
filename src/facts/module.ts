@@ -4,8 +4,9 @@
 // surface for facts-as-data — the messages that let a tenant admin, a UI,
 // or an agent see the vocabulary and extend it without a release:
 //
-//   facts.list / facts.get     the merged registry: code facts and stored
-//                              definitions, each with its source and version
+//   facts.list / facts.get     the merged registry: code facts, config-derived
+//                              and stored definitions, each with its source
+//                              and version
 //   facts.paths                what a path may name from a subject — the
 //                              "add a field from…" list, typed
 //   facts.define               create or replace a stored definition; the
@@ -74,7 +75,9 @@ export class FactInUse extends DomainError {
 
 export const factDefinitionDTO = factDefinition.extend({
   version: z.string().describe('Content hash of the definition’s meaning'),
-  source: z.enum(['code', 'stored']).describe('Registered in code, or defined as data'),
+  source: z
+    .enum(['code', 'config', 'stored'])
+    .describe('Registered in code, derived from configuration, or defined as data'),
 });
 export type FactDefinitionRecord = z.output<typeof factDefinitionDTO>;
 
@@ -94,6 +97,11 @@ export interface FactsModuleOptions {
   repository: FactDefinitionRepository;
   /** the product's facts — one set per subject */
   code?: CodeFactSet[];
+  /** definitions the app derives from THIS payload's tenant configuration
+   *  (a form's fields as intake facts, GIS layers as location facts): in the
+   *  catalog as source 'config', listed and resolved like any other, but
+   *  neither authored nor removed here — change the configuration instead */
+  config?: (payload: Record<string, unknown>) => Promise<FactDefinition[]> | FactDefinition[];
   /** the app's graph for THIS payload's tenant: property catalog + loaders */
   graph: (payload: Record<string, unknown>) => Promise<FactGraph> | FactGraph;
   /** the caller context facts.explain resolves WITH — handlers receive the
@@ -140,9 +148,12 @@ export function factsModule(options: FactsModuleOptions) {
     graph?: FactGraph,
   ): Promise<{ catalog: FactCatalog; graph: FactGraph }> {
     const g = graph ?? (await options.graph(payload));
-    const definitions = await repository.list(payload);
+    const [config, definitions] = await Promise.all([
+      options.config?.(payload) ?? [],
+      repository.list(payload),
+    ]);
     return {
-      catalog: factCatalog({ code: options.code, definitions, properties: g.properties }),
+      catalog: factCatalog({ code: options.code, config, definitions, properties: g.properties }),
       graph: g,
     };
   }
@@ -301,10 +312,14 @@ export function factsModule(options: FactsModuleOptions) {
           return err(new FactValidationFailed(parsed.error.issues[0]?.message ?? 'invalid'));
         }
         const definition = parsed.data;
-        // a code fact's key is the product's — a stored definition can
-        // shadow it in neither direction
+        // a code fact's key is the product's and a config-derived one is the
+        // configuration's — a stored definition can shadow neither
         if (options.code?.some((set) => definition.key in set.resolvers)) {
           return err(new FactValidationFailed(`'${definition.key}' is a code fact`));
+        }
+        const config = await (options.config?.(msg.payload) ?? []);
+        if (config.some((c) => c.key === definition.key)) {
+          return err(new FactValidationFailed(`'${definition.key}' is defined by configuration`));
         }
         const invalid = validateDefinition(definition, graph.properties);
         if (invalid) return err(new FactValidationFailed(invalid));

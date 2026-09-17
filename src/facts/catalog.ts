@@ -98,7 +98,10 @@ export function codeFacts<S, const F extends FactRegistry>(
   };
 }
 
-export type FactSource = 'code' | 'stored';
+/** where a fact came from: registered in code, DERIVED from the app's
+ *  configuration (a form's fields, a GIS layer — data, but not authored as
+ *  a fact), or stored as an authored definition */
+export type FactSource = 'code' | 'config' | 'stored';
 
 export interface CatalogedFact {
   definition: FactDefinition;
@@ -122,8 +125,13 @@ export interface FactCatalog {
 
 export interface FactCatalogArgs {
   code?: CodeFactSet[] | undefined;
+  /** definitions the app DERIVES from its configuration at assembly time —
+   *  validated like stored ones, listed as source 'config', never authored
+   *  or removed through the facts messages */
+  config?: FactDefinition[] | undefined;
+  /** authored definitions from the repository — source 'stored' */
   definitions?: FactDefinition[] | undefined;
-  /** when given, stored path definitions are re-checked against it */
+  /** when given, path definitions are re-checked against it */
   properties?: PropertyCatalog | undefined;
 }
 
@@ -170,32 +178,45 @@ export function factCatalog(args: FactCatalogArgs): FactCatalog {
     }
   }
 
-  for (const raw of args.definitions ?? []) {
-    // stored documents are re-parsed defensively — the schema may have moved
-    // since the row was written; a stale row is a named problem, not a crash
-    const parsed = factDefinition.safeParse(raw);
-    if (!parsed.success) {
-      problems.push({
-        key: String((raw as { key?: unknown })?.key ?? '?'),
-        reason: parsed.error.issues[0]?.message ?? 'invalid definition',
-      });
-      continue;
+  const sources: [FactSource, FactDefinition[] | undefined][] = [
+    ['config', args.config],
+    ['stored', args.definitions],
+  ];
+  for (const [source, definitions] of sources) {
+    for (const raw of definitions ?? []) {
+      // documents are re-parsed defensively — the schema may have moved since
+      // the row was written; a stale row is a named problem, not a crash
+      const parsed = factDefinition.safeParse(raw);
+      if (!parsed.success) {
+        problems.push({
+          key: String((raw as { key?: unknown })?.key ?? '?'),
+          reason: parsed.error.issues[0]?.message ?? 'invalid definition',
+        });
+        continue;
+      }
+      const definition = parsed.data;
+      const taken = byKey.get(definition.key);
+      if (taken) {
+        problems.push({
+          key: definition.key,
+          reason:
+            taken.source === 'code'
+              ? 'key is taken by a code fact'
+              : `key is already defined (${taken.source})`,
+        });
+        continue;
+      }
+      if (definition.recipe.kind === 'code') {
+        problems.push({ key: definition.key, reason: 'code recipes are registered in code' });
+        continue;
+      }
+      const invalid = validateDefinition(definition, args.properties);
+      if (invalid) {
+        problems.push({ key: definition.key, reason: invalid });
+        continue;
+      }
+      byKey.set(definition.key, { definition, source, version: factVersion(definition) });
     }
-    const definition = parsed.data;
-    if (byKey.has(definition.key)) {
-      problems.push({ key: definition.key, reason: 'key is taken by a code fact' });
-      continue;
-    }
-    if (definition.recipe.kind === 'code') {
-      problems.push({ key: definition.key, reason: 'code recipes are registered in code' });
-      continue;
-    }
-    const invalid = validateDefinition(definition, args.properties);
-    if (invalid) {
-      problems.push({ key: definition.key, reason: invalid });
-      continue;
-    }
-    byKey.set(definition.key, { definition, source: 'stored', version: factVersion(definition) });
   }
 
   const facts = [...byKey.values()];

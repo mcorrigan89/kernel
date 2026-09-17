@@ -56,10 +56,15 @@ const _sameVocabulary: FactType extends FactValueType
   : never = true;
 void _sameVocabulary;
 
-/** a fact's key: dotted, lowercase, stable — 'record.status', 'intake.valuation' */
+/** a fact's key: dotted and stable — 'record.status', 'intake.valuation'.
+ *  The first segment is a lowercase namespace; later segments are the app's
+ *  own identifiers (a form field's key may be camelCase). */
 export const factKey = z
   .string()
-  .regex(/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/, 'dotted lowercase key, e.g. record.status')
+  .regex(
+    /^[a-z][a-z0-9_]*(\.[A-Za-z0-9_]+)+$/,
+    'dotted key, e.g. record.status or intake.usesPropane',
+  )
   .max(120);
 
 export const pathStep = z.object({

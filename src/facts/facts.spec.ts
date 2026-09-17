@@ -187,6 +187,15 @@ describe('path validation — the save-time guarantee', () => {
   });
 });
 
+describe('keys', () => {
+  it('accepts a lowercase namespace with the app’s own segment casing; rejects the rest', () => {
+    for (const key of ['record.status', 'intake.usesPropane', 'location.in_tsunami_zone', 'a.b.c1'])
+      expect(factDefinition.shape.key.safeParse(key).success, key).toBe(true);
+    for (const key of ['Record.status', 'status', 'record.', '.status', 'record status'])
+      expect(factDefinition.shape.key.safeParse(key).success, key).toBe(false);
+  });
+});
+
 describe('versions and scope', () => {
   it('the version hashes MEANING — relabeling keeps it, retyping or repathing changes it', () => {
     const v = factVersion(cityFact);
@@ -228,6 +237,25 @@ describe('the merged catalog', () => {
       subject: 'invoice',
     });
     expect(catalog.problems).toEqual([]);
+  });
+
+  it('config-derived definitions sit between code and stored: listed as config, and a stored duplicate is named', () => {
+    const catalog = factCatalog({
+      code: [invoiceCode],
+      config: [tierFact],
+      definitions: [{ ...tierFact, label: 'Someone’s tier' }, cityFact],
+      properties,
+    });
+    expect(catalog.facts.map((f) => `${f.source}:${f.definition.key}`)).toEqual([
+      'code:invoice.total_cents',
+      'code:invoice.is_sent',
+      'code:invoice.line_count',
+      'config:customer.tier',
+      'stored:customer.city',
+    ]);
+    expect(catalog.problems).toEqual([
+      { key: 'customer.tier', reason: 'key is already defined (config)' },
+    ]);
   });
 
   it('is defensive about stored rows: a stale path, a code-key collision, or a code recipe is excluded and named', () => {
