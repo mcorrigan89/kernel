@@ -99,6 +99,8 @@ export interface CheckContext {
   scope: ScopeRef;
   /** the other sections of the same blueprint, resolved */
   sections: Record<string, unknown>;
+  /** whatever the app handed planBlueprint — a fact vocabulary, say */
+  app?: unknown;
 }
 
 export interface SurfaceCrossCheck {
