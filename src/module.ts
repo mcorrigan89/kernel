@@ -48,6 +48,7 @@ import type { IEventBus, IEventHandler } from './events/event-bus.js';
 import type { EventSummarizer, EventSummarizerRegistry } from './events/summarizer.js';
 import type { Catalog } from './catalog.js';
 import type { EntitlementRegistry } from './entitlements.js';
+import { surfaceProblems, type ConfigSurface, type SurfaceRegistry } from './blueprints/surface.js';
 import type { DomainEventLike, EventClass } from './events/event.js';
 import type { MessageClass } from './messages.js';
 
@@ -84,6 +85,12 @@ export interface ModuleWiring {
    *  and (app modules only — packaged domains never know your roles) its
    *  baseline role grants. Silently dropped without a composed registry. */
   entitlements(declare: (registry: EntitlementRegistry) => void): void;
+  /** THIS domain's tenant configuration as a desired-state document — what
+   *  blueprints, plans, rendered specs and the assistant's editing tools
+   *  derive from (blueprints/surface.ts). Silently dropped without a
+   *  composed SurfaceRegistry; with one AND a catalog, composeModules
+   *  cross-checks every declaration and every config-owning command. */
+  configSurface<T>(surface: ConfigSurface<T>): void;
 }
 
 export interface ModuleBuses {
@@ -98,6 +105,9 @@ export interface ModuleBuses {
   entitlements?: EntitlementRegistry | undefined;
   /** optional — enables the compose-time entitlement cross-check */
   catalog?: Catalog | undefined;
+  /** optional — compose one to collect modules' config surfaces; with
+   *  `catalog` also present, composeModules cross-checks them and THROWS */
+  surfaces?: SurfaceRegistry | undefined;
 }
 
 export interface KernelModule {
@@ -121,6 +131,9 @@ export function defineModule(name: string, build: (m: ModuleWiring) => void): Ke
         summaries: (map) => buses.summaries?.register(map),
         entitlements: (declare) => {
           if (buses.entitlements) declare(buses.entitlements);
+        },
+        configSurface: (surface) => {
+          buses.surfaces?.declare(surface);
         },
       };
       try {
@@ -169,6 +182,17 @@ export function composeModules(buses: ModuleBuses, modules: KernelModule[]): voi
       throw new Error(
         `composeModules: entitlement vocabulary check failed:\n  ${problems.join('\n  ')}`,
       );
+    }
+  }
+
+  // the config-surface cross-check: a surface whose read/write isn't
+  // registered can never be planned or applied; a config-owning command
+  // outside every surface is configuration that blueprints would silently
+  // miss. Both stop the boot with the surface or message named.
+  if (buses.surfaces && buses.catalog) {
+    const problems = surfaceProblems(buses.surfaces.crossCheck(buses.catalog));
+    if (problems.length > 0) {
+      throw new Error(`composeModules: config surface check failed:\n  ${problems.join('\n  ')}`);
     }
   }
 }
