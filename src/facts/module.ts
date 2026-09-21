@@ -58,6 +58,7 @@ import {
   type FactDefinition,
 } from './definition.js';
 import { expressionRefs, parseExpression } from './expression.js';
+import type { WriteStep } from '../blueprints/surface.js';
 import { reachablePaths } from './path.js';
 import { resolveFacts, type FactGraph } from './resolve.js';
 
@@ -403,6 +404,24 @@ export function factsModule(options: FactsModuleOptions) {
       // a definition "evaluates" by resolving — examples assert through
       // facts.preview instead, so the example runner skips this surface
       testable: false,
+      // one dispatch per changed definition; removals by the retire policy
+      toWrite: ({ changes }): WriteStep[] =>
+        changes.flatMap((c): WriteStep[] => {
+          if (c.kind === 'create' || c.kind === 'update') {
+            return [{ command: DefineFactCommand, input: c.after, label: `define fact ${c.key}` }];
+          }
+          if (c.kind === 'remove' && c.onRemoved === 'retire') {
+            return [
+              { command: RetireFactCommand, input: { key: c.key }, label: `retire fact ${c.key}` },
+            ];
+          }
+          if (c.kind === 'remove' && c.onRemoved === 'delete') {
+            return [
+              { command: RemoveFactCommand, input: { key: c.key }, label: `remove fact ${c.key}` },
+            ];
+          }
+          return [];
+        }),
     });
 
     m.query(ListFactsQuery, () => ({

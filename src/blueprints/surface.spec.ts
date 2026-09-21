@@ -88,6 +88,7 @@ function billingModule(
       select: (out) => out as z.output<typeof settings>,
       hint: 'Currency and payment terms.',
       evaluator: (doc) => doc,
+      toWrite: () => [],
     });
     if (!overrides.skipReminderSurface) {
       m.configSurface({
@@ -105,6 +106,7 @@ function billingModule(
           (doc as z.output<typeof reminders>).filter(
             (r) => r.afterDays <= Number(facts['daysOverdue']),
           ),
+        toWrite: () => [],
         ...overrides.reminders,
       });
     }
@@ -226,6 +228,8 @@ describe('config surfaces — the declaration and the boot check', () => {
       "surface 'a' is testable but declares no evaluator (or set testable: false)",
       "surface 'a' depends on undeclared surface 'ghost'",
       'dependency cycle a → b → a',
+      "surface 'a' declares no toWrite — it can be planned but never applied",
+      "surface 'b' declares no toWrite — it can be planned but never applied",
     ]);
     expect(() => registry.ordered()).toThrow(/dependency cycle/);
     expect(() => registry.declare({ ...registry.get('a')! })).toThrow(/declared twice/);

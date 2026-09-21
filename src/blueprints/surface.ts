@@ -87,6 +87,39 @@ export interface ConfigSurface<TDocument = unknown> {
    *  names fact X, which the org does not have"). Called with the resolved
    *  document; return [] when fine. */
   check?: ((document: TDocument, context: CheckContext) => string[]) | undefined;
+  /** how a desired section becomes dispatches: the write steps — each a
+   *  cataloged command and its input — that make live config equal the
+   *  document. Several surfaces may produce the SAME step (a type's
+   *  settings, fees and gates all save one record type); the applier
+   *  dispatches each distinct step once. Removed items arrive as changes
+   *  with their `onRemoved` policy; emit a retire/delete step or nothing. */
+  toWrite?: ((context: WriteContext<TDocument>) => WriteStep[]) | undefined;
+}
+
+export interface WriteStep {
+  /** the command to dispatch — `write` or one of `alsoWrites` */
+  command: MessageClass;
+  input: unknown;
+  /** one line for the plan and the apply record: "save record type Fence Permit" */
+  label: string;
+}
+
+export interface WriteContext<TDocument = unknown> {
+  scope: ScopeRef;
+  /** the desired section (resolved) */
+  desired: TDocument;
+  /** the live section, or undefined when not configured */
+  current: TDocument | undefined;
+  /** the raw output of this surface's `read` for the scope — where ids live */
+  raw: unknown;
+  /** every surface's raw read output — for ids another surface owns */
+  raws: Record<string, unknown>;
+  /** every desired section of the blueprint, resolved */
+  sections: Record<string, unknown>;
+  /** every live section of the scope */
+  currentSections: Record<string, unknown>;
+  /** this surface's changes, as the plan computed them */
+  changes: import('./diff.js').Change[];
 }
 
 export interface DescribeContext {
@@ -101,6 +134,8 @@ export interface CheckContext {
   sections: Record<string, unknown>;
   /** whatever the app handed planBlueprint — a fact vocabulary, say */
   app?: unknown;
+  /** every surface's raw read output for the scope — where ids live */
+  raws: Record<string, unknown>;
 }
 
 export interface SurfaceCrossCheck {
@@ -114,6 +149,8 @@ export interface SurfaceCrossCheck {
   unknownDependencies: { surface: string; dependsOn: string }[];
   /** a dependsOn cycle, as the keys involved */
   cycles: string[][];
+  /** surfaces that declare no toWrite — a blueprint can plan but never apply them */
+  unappliable: string[];
 }
 
 export interface SurfaceRegistryOptions {
@@ -204,6 +241,7 @@ export class SurfaceRegistry {
       untestable: [],
       unknownDependencies: [],
       cycles: [],
+      unappliable: [],
     };
     const written = new Set<string>();
     for (const s of this.surfaces.values()) {
@@ -221,6 +259,7 @@ export class SurfaceRegistry {
         written.add(also.messageName);
       }
       if (s.testable !== false && !s.evaluator) report.untestable.push(s.key);
+      if (!s.toWrite) report.unappliable.push(s.key);
       for (const dep of s.dependsOn ?? []) {
         if (!this.surfaces.has(dep))
           report.unknownDependencies.push({ surface: s.key, dependsOn: dep });
@@ -276,5 +315,8 @@ export function surfaceProblems(report: SurfaceCrossCheck): string[] {
       (d) => `surface '${d.surface}' depends on undeclared surface '${d.dependsOn}'`,
     ),
     ...report.cycles.map((c) => `dependency cycle ${c.join(' → ')}`),
+    ...report.unappliable.map(
+      (s) => `surface '${s}' declares no toWrite — it can be planned but never applied`,
+    ),
   ];
 }

@@ -37,6 +37,9 @@ export interface Plan {
   assumptions: string[];
   /** the RESOLVED document — what apply writes */
   document: Blueprint;
+  /** the live document the plan was computed against, and its raw reads */
+  current: Blueprint;
+  raw: Record<string, unknown>;
   version: string;
   /** a one-line tally */
   summary: { create: number; update: number; remove: number; none: number };
@@ -108,6 +111,7 @@ export async function planBlueprint(
         scope: doc.scope,
         sections,
         app: options.app,
+        raws: current.raw,
       })) {
         blocked.push({ path: surface.key, reason });
       }
@@ -130,6 +134,8 @@ export async function planBlueprint(
     copied: resolution.copied,
     assumptions: doc.assumptions,
     document: resolution.document,
+    current: current.document,
+    raw: current.raw,
     version: blueprintVersion(registry, resolution.document),
     summary,
   };
@@ -151,6 +157,8 @@ function empty(
     copied: [],
     assumptions: [],
     document: doc,
+    current: doc,
+    raw: {},
     version: blueprintVersion(registry, doc),
     summary: { create: 0, update: 0, remove: 0, none: 0 },
   };
