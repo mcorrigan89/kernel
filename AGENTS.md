@@ -86,8 +86,10 @@ m.on(Event, 'subscriber-name', ...); })` value whose wire callback closes
     or `alsoWrites`, or be named in `exempt` — the boot refuses otherwise.
     Declare the surface in the domain's module beside its commands (key,
     scope, read, write, schema, select, hint; `keyOf` for lists;
-    `dependsOn` for ordering; `evaluator` or `testable: false`). Never
-    apply a blueprint by hand-dispatching its writes.
+    `dependsOn` for ordering; `evaluator` or `testable: false`; `toWrite`
+    mapping a desired section to write steps). Never apply a blueprint by
+    hand-dispatching its writes — `blueprints.apply` (confirm: true) does,
+    as the caller, and records the revision.
 13. **Declare the actor vocabulary via the preset import or the /registry
     subpath — never a root augmentation.** Either
     `import '@mcorrigan89/kernel/actors'` once, anywhere in the build graph,

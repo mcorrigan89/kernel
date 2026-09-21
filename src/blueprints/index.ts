@@ -21,6 +21,8 @@ export {
   type ScopeRef,
   type SurfaceCrossCheck,
   type SurfaceRegistryOptions,
+  type WriteContext,
+  type WriteStep,
 } from './surface.js';
 export {
   blueprintSchema,
@@ -44,5 +46,28 @@ export { readCurrent, type CurrentBlueprint } from './current.js';
 export { resolveRefs, type Resolution, type ResolvedRef, type UnresolvedRef } from './resolve.js';
 export { applyPolicy, diffSurface, type Change, type ChangeKind } from './diff.js';
 export { planBlueprint, type Blocker, type Plan, type PlanOptions } from './plan.js';
+export { applyPlan, stepsFor, type AppliedStep, type ApplyResult } from './apply.js';
+export {
+  memorySpecStore,
+  type RevisionStatus,
+  type SpecRevision,
+  type SpecStore,
+} from './store.js';
+export {
+  applyResultDTO,
+  BlueprintAppliedEvent,
+  blueprintChangeDTO,
+  BlueprintInvalidPatch,
+  BlueprintNotApplied,
+  blueprintPlanDTO,
+  BlueprintRevisionNotFound,
+  BlueprintScopeUnknown,
+  blueprintsModule,
+  revisionDTO,
+  type BlueprintPlanDTO,
+  type BlueprintsModuleOptions,
+  type BlueprintWords,
+  type RevisionDTO,
+} from './module.js';
 export { genericDescribe, renderBlueprint, type RenderOptions } from './render.js';
 export { compilePrompt } from './prompt.js';

@@ -1,0 +1,651 @@
+// ═══ blueprintsModule: blueprints as a PACKAGED DOMAIN ══════════════════════
+//
+// The management surface for tenant configuration as a document, minted
+// through the app's kit like audit, rules and facts:
+//
+//   blueprints.render      live config of a scope → the rendered spec
+//   blueprints.plan        a desired document → the plan (nothing dispatched)
+//   blueprints.revisions   the scope's revisions: drafts, applied, superseded
+//   blueprints.draft       start (or replace) the scope's draft: from live
+//                          config, blank, or another scope's document
+//   blueprints.patch       change ONE section of the draft — replace it, set
+//                          or remove one item — validated by that section's
+//                          schema; the draft is re-planned
+//   blueprints.apply       apply a revision (the draft by default) or an
+//                          inline document; confirm-first; stops on the first
+//                          failure; records the applied revision; publishes
+//                          blueprints.applied
+//
+// Every message is agent-exposed and ruleAction: false. `apply` describes
+// itself as confirm-first, so the assistant shows the plan and asks.
+//
+// What the app supplies: its kit, the surface registry, the buses, a spec
+// store, how a payload becomes a caller context, which scope NAME a scope
+// ref is ('recordType' | 'org'), the app data feasibility checks read, and
+// the words (title, intro, labels) the renderer uses.
+
+import { err, ok } from 'neverthrow';
+import { z } from 'zod';
+import type { CommandBus, QueryBus } from '../bus.js';
+import type { CallerContext } from '../context.js';
+import { DomainError } from '../domain/error.js';
+import { defineEvent } from '../events/event.js';
+import type { IEventBus } from '../events/event-bus.js';
+import { defineModule, type KernelModule } from '../module.js';
+import type { MessageKit } from '../messages.js';
+import { applyPlan, stepsFor } from './apply.js';
+import { readCurrent } from './current.js';
+import { blueprintVersion, scopeRef, sectionSchema, type Blueprint } from './document.js';
+import { planBlueprint, type Plan } from './plan.js';
+import { renderBlueprint } from './render.js';
+import type { SpecRevision, SpecStore } from './store.js';
+import type { DescribeContext, ScopeRef, SurfaceRegistry } from './surface.js';
+
+export class BlueprintScopeUnknown extends DomainError {
+  readonly code = 'blueprints.unknown_scope';
+  readonly kind = 'validation' as const;
+  readonly userMessage = 'That scope is not one blueprints configure.';
+}
+export class BlueprintRevisionNotFound extends DomainError {
+  readonly code = 'blueprints.revision_not_found';
+  readonly kind = 'not_found' as const;
+  readonly userMessage = 'That blueprint revision could not be found.';
+}
+export class BlueprintInvalidPatch extends DomainError {
+  readonly code = 'blueprints.invalid_patch';
+  readonly kind = 'validation' as const;
+  readonly userMessage = 'That change does not fit the section.';
+  override get agentGuidance(): string {
+    return 'The section, key, or document does not match the scope’s surfaces. Call blueprints.plan or render to see the sections and their shapes, then correct the patch.';
+  }
+}
+export class BlueprintNotApplied extends DomainError {
+  readonly code = 'blueprints.not_applied';
+  readonly kind = 'conflict' as const;
+  readonly userMessage: string;
+  constructor(reason: string) {
+    super(reason);
+    this.userMessage = reason;
+  }
+  override get agentGuidance(): string {
+    return 'Show the user the plan and its blockers; fix the document (a patch, or the source spec) and plan again. Apply only with confirm: true after the user agrees.';
+  }
+}
+
+export const BlueprintAppliedEvent = defineEvent(
+  'blueprints.applied',
+  z
+    .object({
+      scopeName: z.string(),
+      scope: scopeRef,
+      revisionId: z.string().nullable(),
+      version: z.string(),
+      steps: z.int(),
+    })
+    .passthrough(),
+);
+
+const json = z.json();
+
+export const blueprintChangeDTO = z.object({
+  surface: z.string(),
+  kind: z.enum(['create', 'update', 'remove', 'none']),
+  key: z.string().optional(),
+  before: json.optional(),
+  after: json.optional(),
+  onRemoved: z.enum(['keep', 'retire', 'delete']).optional(),
+  linked: z.boolean().optional(),
+});
+
+export const blueprintPlanDTO = z.object({
+  scopeName: z.string(),
+  scope: scopeRef,
+  changes: z.array(blueprintChangeDTO).describe('Ordered by surface dependencies'),
+  blocked: z.array(z.object({ path: z.string(), reason: z.string() })),
+  linked: z.array(z.object({ path: z.string(), ref: json, document: json })),
+  copied: z.array(z.object({ surface: z.string(), from: scopeRef })),
+  assumptions: z.array(z.string()),
+  document: z.record(z.string(), json).describe('The resolved document — what apply writes'),
+  version: z.string(),
+  summary: z.object({ create: z.int(), update: z.int(), remove: z.int(), none: z.int() }),
+  /** the dispatches apply would make, deduplicated, in order */
+  steps: z.array(z.object({ surface: z.string(), label: z.string(), command: z.string() })),
+});
+export type BlueprintPlanDTO = z.output<typeof blueprintPlanDTO>;
+
+export const revisionDTO = z.object({
+  id: z.string(),
+  scopeName: z.string(),
+  scope: scopeRef,
+  revision: z.int(),
+  status: z.enum(['draft', 'applied', 'superseded']),
+  markdown: z.string().optional(),
+  blueprint: z.record(z.string(), json),
+  version: z.string(),
+  plan: blueprintPlanDTO.optional(),
+  createdBy: json,
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+  appliedAt: z.iso.datetime().optional(),
+});
+export type RevisionDTO = z.output<typeof revisionDTO>;
+
+export const applyResultDTO = z.object({
+  applied: z.array(z.object({ surface: z.string(), label: z.string(), command: z.string() })),
+  failed: z
+    .object({ surface: z.string(), label: z.string(), command: z.string(), error: z.string() })
+    .optional(),
+  remaining: z.array(z.object({ surface: z.string(), label: z.string(), command: z.string() })),
+  revision: revisionDTO.optional(),
+});
+
+export interface BlueprintWords {
+  title?: (
+    scopeName: string,
+    scope: ScopeRef,
+    payload: Record<string, unknown>,
+  ) => string | Promise<string>;
+  intro?: (
+    scopeName: string,
+    scope: ScopeRef,
+    payload: Record<string, unknown>,
+  ) => string | Promise<string>;
+  label?: (
+    payload: Record<string, unknown>,
+  ) => DescribeContext['label'] | Promise<DescribeContext['label']>;
+  scopeLabel?: (scope: ScopeRef) => string;
+}
+
+export interface BlueprintsModuleOptions {
+  kit: Pick<MessageKit<Record<string, unknown>>, 'command' | 'query'>;
+  registry: SurfaceRegistry;
+  queryBus: QueryBus;
+  commandBus: CommandBus;
+  eventBus?: IEventBus | undefined;
+  store: SpecStore;
+  /** the caller context reads and dispatches run with — rebuilt from the
+   *  payload's identity, as the other packaged domains do */
+  context: (payload: Record<string, unknown>) => Promise<CallerContext> | CallerContext;
+  /** which scope NAME a scope ref is — { recordType: 'x' } → 'recordType', {} → 'org' */
+  scopeNameOf: (scope: ScopeRef) => string | undefined;
+  /** app data handed to surfaces' feasibility checks (a fact vocabulary) */
+  app?: (payload: Record<string, unknown>, scope: ScopeRef) => Promise<unknown> | unknown;
+  words?: BlueprintWords;
+  /** extra fields on blueprints.applied (the app's tenancy keys, for live UIs) */
+  eventData?: (payload: Record<string, unknown>) => Record<string, unknown>;
+  module?: string;
+  permissions?: { read?: string; write?: string; apply?: string };
+  names?: Partial<Record<'render' | 'plan' | 'revisions' | 'draft' | 'patch' | 'apply', string>>;
+}
+
+export function blueprintsModule(options: BlueprintsModuleOptions) {
+  const { kit, registry, queryBus, commandBus, store } = options;
+  const moduleKey = options.module ?? 'blueprints';
+  const readPermission = options.permissions?.read ?? 'blueprints:read';
+  const writePermission = options.permissions?.write ?? 'blueprints:write';
+  const applyPermission = options.permissions?.apply ?? 'blueprints:apply';
+  const names = options.names ?? {};
+
+  const scopeNameFor = (scope: ScopeRef): string | undefined => options.scopeNameOf(scope);
+
+  async function toPlanDTO(plan: Plan): Promise<BlueprintPlanDTO> {
+    const { steps } = stepsFor(registry, plan);
+    return {
+      scopeName: plan.scopeName,
+      scope: plan.scope,
+      changes: plan.changes as BlueprintPlanDTO['changes'],
+      blocked: plan.blocked,
+      linked: plan.linked as BlueprintPlanDTO['linked'],
+      copied: plan.copied,
+      assumptions: plan.assumptions,
+      document: plan.document as BlueprintPlanDTO['document'],
+      version: plan.version,
+      summary: plan.summary,
+      steps: steps.map((s) => ({
+        surface: s.surface,
+        label: s.label,
+        command: s.command.messageName,
+      })),
+    };
+  }
+
+  const toRevisionDTO = (r: SpecRevision): RevisionDTO => ({
+    id: r.id,
+    scopeName: r.scopeName,
+    scope: r.scope,
+    revision: r.revision,
+    status: r.status,
+    ...(r.markdown !== undefined ? { markdown: r.markdown } : {}),
+    blueprint: r.blueprint as RevisionDTO['blueprint'],
+    version: r.version,
+    ...(r.plan ? { plan: r.plan as BlueprintPlanDTO } : {}),
+    createdBy: r.createdBy as RevisionDTO['createdBy'],
+    createdAt: r.createdAt.toISOString(),
+    updatedAt: r.updatedAt.toISOString(),
+    ...(r.appliedAt ? { appliedAt: r.appliedAt.toISOString() } : {}),
+  });
+
+  async function plan(
+    payload: Record<string, unknown>,
+    scopeName: string,
+    doc: Blueprint,
+  ): Promise<Plan> {
+    const ctx = await options.context(payload);
+    const app = options.app ? await options.app(payload, doc.scope) : undefined;
+    return planBlueprint(registry, queryBus, ctx, scopeName, doc, { app });
+  }
+
+  async function nextRevision(
+    scopeName: string,
+    scope: ScopeRef,
+    payload: Record<string, unknown>,
+  ): Promise<number> {
+    const all = await store.list(scopeName, scope, payload);
+    return all.reduce((max, r) => Math.max(max, r.revision), 0) + 1;
+  }
+
+  // ── messages ──────────────────────────────────────────────────────────────
+
+  class RenderBlueprintQuery extends kit.query({
+    name: names.render ?? 'blueprints.render',
+    module: moduleKey,
+    permission: readPermission,
+    description:
+      'The live configuration of a scope rendered as a readable spec (markdown): every configured section, ' +
+      'in dependency order. Use to explain how something is set up or to compare two scopes.',
+    input: z.object({
+      scope: scopeRef.describe(
+        "{ recordType: 'Building Permit' } for a type; {} for the organization",
+      ),
+    }),
+    output: z.object({
+      scopeName: z.string(),
+      scope: scopeRef,
+      markdown: z.string(),
+      version: z.string(),
+      failures: z.array(z.object({ surface: z.string(), error: z.string() })),
+    }),
+    agent: { expose: true, ruleAction: false },
+  }) {}
+
+  class PlanBlueprintQuery extends kit.query({
+    name: names.plan ?? 'blueprints.plan',
+    module: moduleKey,
+    permission: readPermission,
+    description:
+      'What applying a blueprint would change against live configuration: ordered creates, updates and ' +
+      'removals per section, what is blocked and why, the resolved document, and the commands apply would ' +
+      'dispatch. Nothing is applied. References: { "$ref": "<section>", "from": { …scope by name… }, ' +
+      '"item": "<key>" } uses live config as is; { "$copy": "<section>", "from": { … } } starts from it.',
+    input: z.object({
+      document: z.record(z.string(), json).describe('A blueprint document with a `scope`'),
+    }),
+    output: blueprintPlanDTO,
+    agent: { expose: true, ruleAction: false },
+  }) {}
+
+  class RevisionsQuery extends kit.query({
+    name: names.revisions ?? 'blueprints.revisions',
+    module: moduleKey,
+    permission: readPermission,
+    description:
+      'The revisions of a scope’s blueprint: the draft, what is applied, and what was superseded.',
+    input: z.object({ scope: scopeRef }),
+    output: z.object({ revisions: z.array(revisionDTO) }),
+    agent: { expose: true, ruleAction: false },
+  }) {}
+
+  class DraftBlueprintCommand extends kit.command({
+    name: names.draft ?? 'blueprints.draft',
+    module: moduleKey,
+    permission: writePermission,
+    description:
+      'Start (or replace) the scope’s DRAFT blueprint: from its live configuration (default), blank, or from ' +
+      'another scope’s configuration as a starting point. Then edit it with blueprints.patch.',
+    input: z.object({
+      scope: scopeRef,
+      from: z
+        .union([z.literal('live'), z.literal('blank'), z.object({ scope: scopeRef })])
+        .default('live')
+        .describe("'live', 'blank', or { scope } to copy another scope’s sections"),
+      markdown: z.string().max(200_000).optional().describe('The source spec, if there is one'),
+    }),
+    output: revisionDTO,
+    agent: { expose: true, ruleAction: false },
+  }) {}
+
+  class PatchBlueprintCommand extends kit.command({
+    name: names.patch ?? 'blueprints.patch',
+    module: moduleKey,
+    permission: writePermission,
+    description:
+      'Change ONE section of the scope’s draft (created from live config if there is none): replace the ' +
+      'section, or set/remove one item by key in a list section. Validated by that section’s schema; the ' +
+      'draft is re-planned and the plan returned. Edit one section per call.',
+    input: z.object({
+      scope: scopeRef,
+      section: z.string().describe("A section of the scope: 'feeSchedule', 'form', 'rules', …"),
+      op: z.enum(['replace', 'set', 'remove']),
+      document: json.optional().describe('replace: the whole section; set: the item'),
+      key: z.string().optional().describe('remove: the item’s key (set: taken from the item)'),
+    }),
+    output: z.object({ revision: revisionDTO, plan: blueprintPlanDTO }),
+    agent: { expose: true, ruleAction: false },
+  }) {}
+
+  class ApplyBlueprintCommand extends kit.command({
+    name: names.apply ?? 'blueprints.apply',
+    module: moduleKey,
+    permission: applyPermission,
+    description:
+      'Apply a blueprint: the scope’s draft (default), a revision by id, or an inline document. CONFIRM ' +
+      'FIRST: plan it, show the user the changes and the commands, and call with confirm: true only after ' +
+      'they agree. Refused while the plan has blockers. Stops at the first failed step and names what remains.',
+    input: z.object({
+      scope: scopeRef,
+      revisionId: z.string().optional(),
+      document: z.record(z.string(), json).optional(),
+      confirm: z.boolean().default(false),
+    }),
+    output: applyResultDTO,
+    agent: { expose: true, ruleAction: false },
+  }) {}
+
+  const module: KernelModule = defineModule(moduleKey, (m) => {
+    m.entitlements((registry) =>
+      registry
+        .declareModule(moduleKey)
+        .declarePermissions(readPermission, writePermission, applyPermission),
+    );
+
+    m.query(RenderBlueprintQuery, () => ({
+      async handle(msg: InstanceType<typeof RenderBlueprintQuery>) {
+        const { scope } = msg.payload;
+        const scopeName = scopeNameFor(scope);
+        if (!scopeName)
+          return err(new BlueprintScopeUnknown(`no scope for ${JSON.stringify(scope)}`));
+        const ctx = await options.context(msg.payload);
+        const current = await readCurrent(registry, queryBus, ctx, scopeName, scope);
+        const markdown = renderBlueprint(registry, current.document, {
+          scopeName,
+          title:
+            (await options.words?.title?.(scopeName, scope, msg.payload)) ??
+            (Object.values(scope).join(' / ') || scopeName),
+          intro: await options.words?.intro?.(scopeName, scope, msg.payload),
+          label: await options.words?.label?.(msg.payload),
+          scopeLabel: options.words?.scopeLabel,
+        });
+        return ok({
+          scopeName,
+          scope,
+          markdown,
+          version: blueprintVersion(registry, current.document),
+          failures: current.failures,
+        });
+      },
+    }));
+
+    m.query(PlanBlueprintQuery, () => ({
+      async handle(msg: InstanceType<typeof PlanBlueprintQuery>) {
+        const doc = withEnvelope(msg.payload.document);
+        const scopeName = scopeNameFor(doc.scope);
+        if (!scopeName)
+          return err(new BlueprintScopeUnknown(`no scope for ${JSON.stringify(doc.scope)}`));
+        return ok(await toPlanDTO(await plan(msg.payload, scopeName, doc)));
+      },
+    }));
+
+    m.query(RevisionsQuery, () => ({
+      async handle(msg: InstanceType<typeof RevisionsQuery>) {
+        const { scope } = msg.payload;
+        const scopeName = scopeNameFor(scope);
+        if (!scopeName)
+          return err(new BlueprintScopeUnknown(`no scope for ${JSON.stringify(scope)}`));
+        const revisions = await store.list(scopeName, scope, msg.payload);
+        return ok({ revisions: revisions.map(toRevisionDTO) });
+      },
+    }));
+
+    m.command(DraftBlueprintCommand, () => ({
+      async handle(msg: InstanceType<typeof DraftBlueprintCommand>) {
+        const { scope, from, markdown } = msg.payload;
+        const scopeName = scopeNameFor(scope);
+        if (!scopeName)
+          return err(new BlueprintScopeUnknown(`no scope for ${JSON.stringify(scope)}`));
+        const ctx = await options.context(msg.payload);
+        let blueprint: Blueprint = { scope, examples: [], assumptions: [] };
+        if (from === 'live') {
+          blueprint = (await readCurrent(registry, queryBus, ctx, scopeName, scope)).document;
+        } else if (typeof from === 'object') {
+          const sourceName = scopeNameFor(from.scope);
+          if (sourceName !== scopeName) {
+            return err(
+              new BlueprintScopeUnknown(
+                `cannot start a ${scopeName} draft from a ${sourceName ?? 'unknown'} scope`,
+              ),
+            );
+          }
+          const source = (await readCurrent(registry, queryBus, ctx, scopeName, from.scope))
+            .document;
+          blueprint = { ...source, scope };
+        }
+        const existing = await store.draft(scopeName, scope, msg.payload);
+        const now = new Date();
+        const revision: SpecRevision = {
+          id: existing?.id ?? crypto.randomUUID(),
+          scopeName,
+          scope,
+          revision: existing?.revision ?? (await nextRevision(scopeName, scope, msg.payload)),
+          status: 'draft',
+          markdown,
+          blueprint,
+          version: blueprintVersion(registry, blueprint),
+          plan: await toPlanDTO(await plan(msg.payload, scopeName, blueprint)),
+          createdBy: ctx.actor,
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+        };
+        await store.save(revision, msg.payload);
+        return ok(toRevisionDTO(revision));
+      },
+    }));
+
+    m.command(PatchBlueprintCommand, () => ({
+      async handle(msg: InstanceType<typeof PatchBlueprintCommand>) {
+        const { scope, section, op, document, key } = msg.payload;
+        const scopeName = scopeNameFor(scope);
+        if (!scopeName)
+          return err(new BlueprintScopeUnknown(`no scope for ${JSON.stringify(scope)}`));
+        const surface = registry.forScope(scopeName).find((s) => s.key === section);
+        if (!surface)
+          return err(
+            new BlueprintInvalidPatch(`'${section}' is not a section of a ${scopeName} blueprint`),
+          );
+        const ctx = await options.context(msg.payload);
+        let draft = await store.draft(scopeName, scope, msg.payload);
+        const now = new Date();
+        if (!draft) {
+          const live = (await readCurrent(registry, queryBus, ctx, scopeName, scope)).document;
+          draft = {
+            id: crypto.randomUUID(),
+            scopeName,
+            scope,
+            revision: await nextRevision(scopeName, scope, msg.payload),
+            status: 'draft',
+            blueprint: live,
+            version: blueprintVersion(registry, live),
+            createdBy: ctx.actor,
+            createdAt: now,
+            updatedAt: now,
+          };
+        }
+        const next: Blueprint = { ...draft.blueprint };
+        if (op === 'replace') {
+          const parsed = sectionSchema(surface).safeParse(document);
+          if (!parsed.success)
+            return err(
+              new BlueprintInvalidPatch(parsed.error.issues[0]?.message ?? 'invalid section'),
+            );
+          next[section] = parsed.data;
+        } else {
+          if (!surface.keyOf)
+            return err(new BlueprintInvalidPatch(`'${section}' is not a list — use replace`));
+          const list = Array.isArray(next[section]) ? [...(next[section] as unknown[])] : [];
+          if (op === 'set') {
+            const element = (surface.schema as z.ZodArray<z.ZodType>).element;
+            const parsed = z
+              .union([element, z.object({ $ref: z.string() }).passthrough()])
+              .safeParse(document);
+            if (!parsed.success)
+              return err(
+                new BlueprintInvalidPatch(parsed.error.issues[0]?.message ?? 'invalid item'),
+              );
+            const item = parsed.data;
+            const itemKey = '$ref' in (item as object) ? undefined : surface.keyOf(item);
+            const at =
+              itemKey === undefined
+                ? -1
+                : list.findIndex(
+                    (x) => !('$ref' in (x as object)) && surface.keyOf!(x) === itemKey,
+                  );
+            if (at >= 0) list[at] = item;
+            else list.push(item);
+          } else {
+            if (!key) return err(new BlueprintInvalidPatch('remove needs the item’s key'));
+            const before = list.length;
+            const kept = list.filter((x) => '$ref' in (x as object) || surface.keyOf!(x) !== key);
+            if (kept.length === before)
+              return err(new BlueprintInvalidPatch(`'${section}' has no item '${key}'`));
+            list.length = 0;
+            list.push(...kept);
+          }
+          next[section] = list;
+        }
+        const planned = await toPlanDTO(await plan(msg.payload, scopeName, next));
+        const revision: SpecRevision = {
+          ...draft,
+          blueprint: next,
+          version: blueprintVersion(registry, next),
+          plan: planned,
+          updatedAt: now,
+        };
+        await store.save(revision, msg.payload);
+        return ok({ revision: toRevisionDTO(revision), plan: planned });
+      },
+    }));
+
+    m.command(ApplyBlueprintCommand, () => ({
+      async handle(msg: InstanceType<typeof ApplyBlueprintCommand>) {
+        const { scope, revisionId, document, confirm } = msg.payload;
+        const scopeName = scopeNameFor(scope);
+        if (!scopeName)
+          return err(new BlueprintScopeUnknown(`no scope for ${JSON.stringify(scope)}`));
+        let revision: SpecRevision | undefined;
+        let doc: Blueprint;
+        if (revisionId) {
+          revision = await store.byId(revisionId, msg.payload);
+          if (!revision)
+            return err(new BlueprintRevisionNotFound(`revision ${revisionId} not found`));
+          doc = revision.blueprint;
+        } else if (document) {
+          doc = withEnvelope(document);
+        } else {
+          revision = await store.draft(scopeName, scope, msg.payload);
+          if (!revision)
+            return err(new BlueprintNotApplied('nothing to apply: no draft and no document'));
+          doc = revision.blueprint;
+        }
+        const planned = await plan(msg.payload, scopeName, { ...doc, scope });
+        const dto = await toPlanDTO(planned);
+        if (planned.blocked.length > 0) {
+          return err(
+            new BlueprintNotApplied(
+              `blocked: ${planned.blocked.map((b) => `${b.path} — ${b.reason}`).join('; ')}`,
+            ),
+          );
+        }
+        if (!confirm) {
+          return err(
+            new BlueprintNotApplied(
+              `confirm required — ${dto.steps.length} step(s) would run: ${dto.steps.map((s) => s.label).join('; ')}`,
+            ),
+          );
+        }
+        const ctx = await options.context(msg.payload);
+        const result = await applyPlan(registry, commandBus, ctx, planned);
+        if (result.refused) return err(new BlueprintNotApplied(result.refused));
+
+        const now = new Date();
+        let applied: SpecRevision | undefined;
+        if (!result.failed) {
+          const previous = await store.applied(scopeName, scope, msg.payload);
+          if (previous && previous.id !== revision?.id)
+            await store.save({ ...previous, status: 'superseded', updatedAt: now }, msg.payload);
+          applied = {
+            id: revision?.id ?? crypto.randomUUID(),
+            scopeName,
+            scope,
+            revision: revision?.revision ?? (await nextRevision(scopeName, scope, msg.payload)),
+            status: 'applied',
+            markdown: revision?.markdown,
+            blueprint: planned.document,
+            version: planned.version,
+            plan: dto,
+            createdBy: revision?.createdBy ?? ctx.actor,
+            createdAt: revision?.createdAt ?? now,
+            updatedAt: now,
+            appliedAt: now,
+          };
+          await store.save(applied, msg.payload);
+          if (options.eventBus) {
+            await options.eventBus.publish([
+              new BlueprintAppliedEvent({
+                scopeName,
+                scope,
+                revisionId: applied.id,
+                version: applied.version,
+                steps: result.applied.length,
+                ...options.eventData?.(msg.payload),
+              }),
+            ]);
+          }
+        }
+        const strip = (s: { surface: string; label: string; command: string }) => ({
+          surface: s.surface,
+          label: s.label,
+          command: s.command,
+        });
+        return ok({
+          applied: result.applied.map(strip),
+          ...(result.failed
+            ? { failed: { ...strip(result.failed), error: result.failed.error } }
+            : {}),
+          remaining: result.remaining.map(strip),
+          ...(applied ? { revision: toRevisionDTO(applied) } : {}),
+        });
+      },
+    }));
+  });
+
+  return {
+    module,
+    messages: {
+      RenderBlueprintQuery,
+      PlanBlueprintQuery,
+      RevisionsQuery,
+      DraftBlueprintCommand,
+      PatchBlueprintCommand,
+      ApplyBlueprintCommand,
+    },
+  };
+}
+
+/** a wire document is a plain record; give it the envelope defaults */
+function withEnvelope(document: Record<string, unknown>): Blueprint {
+  return {
+    examples: [],
+    assumptions: [],
+    ...document,
+    scope: (document.scope ?? {}) as ScopeRef,
+  } as Blueprint;
+}

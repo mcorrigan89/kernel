@@ -1,0 +1,409 @@
+import '../actors.js';
+import { describe, expect, it } from 'vitest';
+import { err, ok } from 'neverthrow';
+import { z } from 'zod';
+import {
+  Catalog,
+  CommandBus,
+  composeModules,
+  createMessageKit,
+  defineModule,
+  DomainError,
+  EntitlementMiddleware,
+  QueryBus,
+  type CallerContext,
+} from '../index.js';
+import { captureEventBus } from '../testing/index.js';
+import type { IEventBus } from '../events/event-bus.js';
+import { applyPlan, stepsFor } from './apply.js';
+import { BlueprintNotApplied, BlueprintInvalidPatch, blueprintsModule } from './module.js';
+import { planBlueprint } from './plan.js';
+import { memorySpecStore } from './store.js';
+import { SurfaceRegistry } from './surface.js';
+
+// ── a two-surface billing app with WORKING writes: plans are stored in a map
+// the handlers mutate, so an apply changes what the next read returns ───────
+
+const kit = createMessageKit(z.object({ orgId: z.uuid() }));
+const reminder = z.object({
+  name: z.string(),
+  afterDays: z.int(),
+  channel: z.enum(['email', 'sms']).default('email'),
+});
+const reminders = z.array(reminder);
+const labels = z.object({ display: z.string(), color: z.string().optional() });
+type Plan = {
+  id: string;
+  name: string;
+  reminders: z.output<typeof reminders>;
+  labels?: z.output<typeof labels>;
+};
+
+class PlansQuery extends kit.query({
+  name: 'billing.plans',
+  module: 'billing',
+  description: 'x',
+  input: z.object({}),
+  output: z.array(
+    z.object({ id: z.string(), name: z.string(), reminders, labels: labels.optional() }),
+  ),
+}) {}
+class SavePlanCommand extends kit.command({
+  name: 'billing.save_plan',
+  module: 'billing',
+  description: 'x',
+  input: z.object({
+    id: z.string().optional(),
+    name: z.string(),
+    reminders,
+    labels: labels.optional(),
+  }),
+  output: z.object({ id: z.string() }),
+}) {}
+class RetireReminderCommand extends kit.command({
+  name: 'billing.retire_reminder',
+  module: 'billing',
+  description: 'x',
+  input: z.object({ plan: z.string(), name: z.string() }),
+  output: z.object({}),
+}) {}
+
+class Refused extends DomainError {
+  readonly code = 'billing.refused';
+  readonly kind = 'validation' as const;
+  readonly userMessage = 'refused';
+}
+
+function setup(opts: { failSave?: boolean } = {}) {
+  const live = new Map<string, Plan>([
+    [
+      'Basic',
+      {
+        id: 'p1',
+        name: 'Basic',
+        reminders: [{ name: 'gentle', afterDays: 3, channel: 'email' }],
+        labels: { display: 'Basic' },
+      },
+    ],
+    [
+      'Pro',
+      {
+        id: 'p2',
+        name: 'Pro',
+        reminders: [
+          { name: 'gentle', afterDays: 5, channel: 'email' },
+          { name: 'legacy', afterDays: 60, channel: 'email' },
+        ],
+        labels: { display: 'Pro' },
+      },
+    ],
+  ]);
+  const retired: string[] = [];
+  const dispatched: string[] = [];
+
+  const registry = new SurfaceRegistry({ configNamespaces: ['billing'] });
+  const catalog = new Catalog();
+  const commandBus = new CommandBus(catalog);
+  const queryBus = new QueryBus(catalog);
+  commandBus.use(new EntitlementMiddleware(catalog));
+  queryBus.use(new EntitlementMiddleware(catalog));
+
+  const planFor = (raw: unknown, scope: Record<string, string>) =>
+    (raw as Plan[]).find((p) => p.name === scope.plan);
+  // both surfaces write ONE record — the applier dedupes the identical step
+  const savePlan = (ctx: {
+    scope: Record<string, string>;
+    sections: Record<string, unknown>;
+    currentSections: Record<string, unknown>;
+    raw: unknown;
+    raws: Record<string, unknown>;
+    changes: { kind: string; onRemoved?: string; before?: unknown }[];
+  }) => {
+    const existing = planFor(ctx.raw, ctx.scope);
+    const desiredReminders = (ctx.sections.reminders ??
+      ctx.currentSections.reminders ??
+      []) as z.output<typeof reminders>;
+    const steps = [
+      {
+        command: SavePlanCommand,
+        input: {
+          ...(existing ? { id: existing.id } : {}),
+          name: ctx.scope.plan,
+          reminders: desiredReminders,
+          labels: (ctx.sections.labels ?? ctx.currentSections.labels) as
+            | z.output<typeof labels>
+            | undefined,
+        },
+        label: `save plan ${ctx.scope.plan}`,
+      },
+    ];
+    for (const c of ctx.changes) {
+      if (c.kind === 'remove' && c.onRemoved === 'retire') {
+        steps.push({
+          command: RetireReminderCommand,
+          input: { plan: ctx.scope.plan, name: (c.before as { name: string }).name },
+          label: `retire reminder ${(c.before as { name: string }).name}`,
+        } as never);
+      }
+    }
+    return steps;
+  };
+
+  const billing = { module: undefined as unknown };
+  billing.module = defineModule('billing', (m) => {
+    m.query(PlansQuery, () => ({ handle: async () => ok([...live.values()]) }));
+    m.command(SavePlanCommand, () => ({
+      handle: async (cmd: SavePlanCommand) => {
+        dispatched.push('save');
+        if (opts.failSave) return err(new Refused('no'));
+        const { id, name, reminders: r, labels: l } = cmd.payload;
+        live.set(name, {
+          id: id ?? `p${live.size + 1}`,
+          name,
+          reminders: r,
+          ...(l ? { labels: l } : {}),
+        });
+        return ok({ id: id ?? 'new' });
+      },
+    }));
+    m.command(RetireReminderCommand, () => ({
+      handle: async (cmd: RetireReminderCommand) => {
+        dispatched.push('retire');
+        retired.push(cmd.payload.name);
+        return ok({});
+      },
+    }));
+    m.configSurface({
+      key: 'labels',
+      scope: 'plan',
+      read: PlansQuery,
+      write: SavePlanCommand,
+      schema: labels,
+      select: (out, scope) => planFor(out, scope)?.labels,
+      hint: 'x',
+      testable: false,
+      toWrite: savePlan as never,
+    });
+    m.configSurface({
+      key: 'reminders',
+      scope: 'plan',
+      read: PlansQuery,
+      write: SavePlanCommand,
+      alsoWrites: [RetireReminderCommand],
+      schema: reminders,
+      select: (out, scope) => planFor(out, scope)?.reminders,
+      keyOf: (i) => (i as { name: string }).name,
+      dependsOn: ['labels'],
+      onRemoved: 'retire',
+      hint: 'x',
+      testable: false,
+      toWrite: savePlan as never,
+    });
+  });
+
+  const store = memorySpecStore();
+  const ctx: CallerContext = {
+    requestId: 'r',
+    transport: 'test',
+    actor: { type: 'user', userId: 'u1' },
+    grants: {
+      modules: new Set(['billing', 'blueprints']),
+      permissions: new Set(['blueprints:read', 'blueprints:write', 'blueprints:apply']),
+    },
+    identity: { orgId: '00000000-0000-4000-8000-000000000001' },
+    hop: 0,
+  };
+  const eventBus = captureEventBus();
+  const blueprints = blueprintsModule({
+    kit,
+    registry,
+    queryBus,
+    commandBus,
+    eventBus,
+    store,
+    context: () => ctx,
+    scopeNameOf: (scope) => (scope.plan ? 'plan' : undefined),
+    words: { title: (_n, scope) => `${scope.plan} plan`, scopeLabel: (s) => `the ${s.plan} plan` },
+    eventData: (payload) => ({ orgId: payload.orgId }),
+  });
+  composeModules(
+    { commandBus, queryBus, eventBus: eventBus as IEventBus, catalog, surfaces: registry },
+    [billing.module as never, blueprints.module],
+  );
+  return {
+    registry,
+    queryBus,
+    commandBus,
+    ctx,
+    store,
+    live,
+    retired,
+    dispatched,
+    eventBus,
+    M: blueprints.messages,
+  };
+}
+
+describe('apply — a plan as dispatches', () => {
+  it('dedupes the shared save step, dispatches retirements, and a second apply is a no-op', async () => {
+    const { registry, queryBus, commandBus, ctx, live, retired, dispatched } = setup();
+    const desired = {
+      scope: { plan: 'Pro' },
+      labels: { display: 'Pro', color: 'gold' },
+      reminders: [
+        { name: 'gentle', afterDays: 5, channel: 'email' as const },
+        { name: 'firm', afterDays: 14, channel: 'sms' as const },
+      ],
+      examples: [],
+      assumptions: [],
+    };
+    const plan = await planBlueprint(registry, queryBus, ctx, 'plan', desired);
+    expect(stepsFor(registry, plan).steps.map((s) => s.label)).toEqual([
+      'save plan Pro',
+      'retire reminder legacy',
+    ]);
+    const result = await applyPlan(registry, commandBus, ctx, plan);
+    expect(result.failed).toBeUndefined();
+    expect(result.applied.map((a) => a.label)).toEqual(['save plan Pro', 'retire reminder legacy']);
+    expect(live.get('Pro')).toMatchObject({
+      id: 'p2',
+      labels: { display: 'Pro', color: 'gold' },
+      reminders: [{ name: 'gentle' }, { name: 'firm' }],
+    });
+    expect(retired).toEqual(['legacy']);
+    // idempotent: the same document now plans as all-none and dispatches nothing
+    const again = await planBlueprint(registry, queryBus, ctx, 'plan', desired);
+    expect(again.summary).toEqual({ create: 0, update: 0, remove: 0, none: 3 });
+    expect(stepsFor(registry, again).steps).toEqual([]);
+    expect((await applyPlan(registry, commandBus, ctx, again)).applied).toEqual([]);
+    expect(dispatched).toEqual(['save', 'retire']);
+  });
+
+  it('refuses a blocked plan, and stops at the first failed step naming what remains', async () => {
+    const { registry, queryBus, commandBus, ctx } = setup({ failSave: true });
+    const plan = await planBlueprint(registry, queryBus, ctx, 'plan', {
+      scope: { plan: 'Pro' },
+      reminders: [{ name: 'gentle', afterDays: 5, channel: 'email' as const }],
+      examples: [],
+      assumptions: [],
+    });
+    const result = await applyPlan(registry, commandBus, ctx, plan);
+    expect(result.failed).toMatchObject({ label: 'save plan Pro', error: 'no' });
+    expect(result.remaining.map((r) => r.label)).toEqual(['retire reminder legacy']);
+    const blocked = await applyPlan(registry, commandBus, ctx, {
+      ...plan,
+      blocked: [{ path: 'x', reason: 'y' }],
+    });
+    expect(blocked.refused).toMatch(/1 blocker/);
+  });
+});
+
+describe('blueprintsModule — draft, patch, apply, revisions', () => {
+  it('draft from live → patch one section → apply with confirm → revision applied, event published', async () => {
+    const { commandBus, queryBus, ctx, M, store, live, eventBus } = setup();
+    const scope = { plan: 'Pro' };
+    const draft = (
+      await commandBus.send(new M.DraftBlueprintCommand({ scope, markdown: '# Pro' }), ctx)
+    )._unsafeUnwrap();
+    expect(draft).toMatchObject({ status: 'draft', revision: 1, markdown: '# Pro' });
+    expect(draft.plan?.summary).toEqual({ create: 0, update: 0, remove: 0, none: 3 });
+
+    const patched = (
+      await commandBus.send(
+        new M.PatchBlueprintCommand({
+          scope,
+          section: 'reminders',
+          op: 'set',
+          document: { name: 'firm', afterDays: 14, channel: 'sms' },
+        }),
+        ctx,
+      )
+    )._unsafeUnwrap();
+    expect(patched.plan.summary).toEqual({ create: 1, update: 0, remove: 0, none: 3 });
+    expect(patched.plan.steps.map((s) => s.label)).toEqual(['save plan Pro']);
+    const removed = (
+      await commandBus.send(
+        new M.PatchBlueprintCommand({ scope, section: 'reminders', op: 'remove', key: 'legacy' }),
+        ctx,
+      )
+    )._unsafeUnwrap();
+    expect(removed.plan.summary).toEqual({ create: 1, update: 0, remove: 1, none: 2 });
+
+    // a bad patch is named, not saved
+    const bad = await commandBus.send(
+      new M.PatchBlueprintCommand({
+        scope,
+        section: 'reminders',
+        op: 'set',
+        document: { name: 'x', afterDays: 'soon' },
+      }),
+      ctx,
+    );
+    expect(bad._unsafeUnwrapErr()).toBeInstanceOf(BlueprintInvalidPatch);
+    const wrongSection = await commandBus.send(
+      new M.PatchBlueprintCommand({ scope, section: 'settings', op: 'replace', document: {} }),
+      ctx,
+    );
+    expect(wrongSection._unsafeUnwrapErr().message).toMatch(/not a section of a plan blueprint/);
+
+    // apply needs confirmation
+    const unconfirmed = await commandBus.send(new M.ApplyBlueprintCommand({ scope }), ctx);
+    expect(unconfirmed._unsafeUnwrapErr()).toBeInstanceOf(BlueprintNotApplied);
+    expect(unconfirmed._unsafeUnwrapErr().message).toMatch(/confirm required — 2 step/);
+
+    const applied = (
+      await commandBus.send(new M.ApplyBlueprintCommand({ scope, confirm: true }), ctx)
+    )._unsafeUnwrap();
+    expect(applied.applied.map((a) => a.label)).toEqual([
+      'save plan Pro',
+      'retire reminder legacy',
+    ]);
+    expect(applied.revision).toMatchObject({
+      status: 'applied',
+      revision: 1,
+      version: expect.any(String),
+    });
+    expect(live.get('Pro')?.reminders.map((r) => r.name)).toEqual(['gentle', 'firm']);
+    expect(eventBus.published.map((p) => p.event.eventType)).toEqual(['blueprints.applied']);
+    expect(eventBus.published[0]?.event.data).toMatchObject({
+      scopeName: 'plan',
+      steps: 2,
+      orgId: ctx.identity.orgId,
+    });
+
+    const revisions = (await queryBus.send(new M.RevisionsQuery({ scope }), ctx))._unsafeUnwrap()
+      .revisions;
+    expect(revisions.map((r) => `${r.revision}:${r.status}`)).toEqual(['1:applied']);
+    expect(store.revisions.size).toBe(1);
+
+    // rollback: apply an earlier document (here, an inline one) → previous applied is superseded
+    const back = (
+      await commandBus.send(
+        new M.ApplyBlueprintCommand({
+          scope,
+          document: { scope, reminders: [{ name: 'gentle', afterDays: 5, channel: 'email' }] },
+          confirm: true,
+        }),
+        ctx,
+      )
+    )._unsafeUnwrap();
+    expect(back.revision).toMatchObject({ status: 'applied', revision: 2 });
+    const after = (await queryBus.send(new M.RevisionsQuery({ scope }), ctx))._unsafeUnwrap()
+      .revisions;
+    expect(after.map((r) => `${r.revision}:${r.status}`)).toEqual(['1:superseded', '2:applied']);
+  });
+
+  it('render goes through the module with the app’s words; plan of the org scope is refused for an unknown scope', async () => {
+    const { queryBus, ctx, M } = setup();
+    const rendered = (
+      await queryBus.send(new M.RenderBlueprintQuery({ scope: { plan: 'Basic' } }), ctx)
+    )._unsafeUnwrap();
+    expect(rendered.markdown.startsWith('# Basic plan\n')).toBe(true);
+    expect(rendered.markdown).toContain('## reminders');
+    const unknown = await queryBus.send(
+      new M.PlanBlueprintQuery({ document: { scope: { nope: 'x' } } }),
+      ctx,
+    );
+    expect(unknown._unsafeUnwrapErr().code).toBe('blueprints.unknown_scope');
+  });
+});

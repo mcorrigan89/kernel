@@ -13,6 +13,8 @@ import type { ScopeRef, SurfaceRegistry } from './surface.js';
 
 export interface CurrentBlueprint {
   document: Blueprint;
+  /** each surface's raw read output — what toWrite recovers ids from */
+  raw: Record<string, unknown>;
   /** surfaces whose read failed or whose output did not parse — the
    *  section is absent, and the caller decides whether that blocks */
   failures: { surface: string; error: string }[];
@@ -26,6 +28,7 @@ export async function readCurrent(
   scope: ScopeRef,
 ): Promise<CurrentBlueprint> {
   const document: Blueprint = { scope, examples: [], assumptions: [] };
+  const raw: Record<string, unknown> = {};
   const failures: CurrentBlueprint['failures'] = [];
   // one read per distinct message — several surfaces often share a read
   // (a record type's settings, fees and gates all come from one config query)
@@ -47,6 +50,7 @@ export async function readCurrent(
     }
     try {
       const output = await pending;
+      raw[surface.key] = output;
       const selected = surface.select(output, scope);
       if (selected !== undefined) {
         const parsed = (
@@ -74,5 +78,5 @@ export async function readCurrent(
       });
     }
   }
-  return { document, failures };
+  return { document, raw, failures };
 }
