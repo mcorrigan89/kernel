@@ -157,7 +157,8 @@ export function canonical(value: unknown): string {
   return JSON.stringify(value ?? null);
 }
 
-function fnv1a64(text: string): string {
+/** FNV-1a 64 as 16 hex chars — the kernel's content-hash for versions */
+export function fnv1a64(text: string): string {
   let hash = 0xcbf29ce484222325n;
   const prime = 0x100000001b3n;
   const mask = 0xffffffffffffffffn;

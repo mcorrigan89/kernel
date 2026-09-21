@@ -55,6 +55,9 @@ export interface ConfigSurface<TDocument = unknown> {
   alsoWrites?: MessageClass[] | undefined;
   /** the section's document */
   schema: z.ZodType<TDocument>;
+  /** the input `read` is dispatched with for a scope (default: {}) — for
+   *  reads that take the scope as input rather than listing everything */
+  readInput?: ((scope: ScopeRef) => unknown) | undefined;
   /** pick THIS scope's document out of read's output. Receives the parsed
    *  output and the scope ref the blueprint is for. Return undefined for
    *  "nothing configured yet". */

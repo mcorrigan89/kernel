@@ -1,6 +1,6 @@
 # `@mcorrigan89/kernel/blueprints` — work plan
 
-_Status: step 1 built (0.15.0) — `surface.ts`, the `configSurface` wiring, the `surfaces` bus option and the compose-time cross-check, with `factsModule` declaring its own surface. Steps 2–6 are the plan. The app-side design this serves is GovWell's `blueprints.md`. Nothing here knows what a permit is._
+_Status: steps 1–2 built (0.15.0) — `surface.ts` + the `configSurface` wiring and cross-check; `document.ts` (derived strict schema, `$ref`/`$copy`, version), `current.ts` (live config → document through the bus), `render.ts` (spec markdown with a generic fallback), `prompt.ts`. Steps 3–6 are the plan. The app-side design this serves is GovWell's `blueprints.md`. Nothing here knows what a permit is._
 
 ## 0. The property being built
 

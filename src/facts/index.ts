@@ -22,6 +22,7 @@
 export {
   canonical,
   codeRecipe,
+  fnv1a64,
   factDefinition,
   factKey,
   factRecipe,
