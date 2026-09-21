@@ -11,6 +11,8 @@
 //   blueprints.patch       change ONE section of the draft — replace it, set
 //                          or remove one item — validated by that section's
 //                          schema; the draft is re-planned
+//   blueprints.test        run a document's examples (and any given inline)
+//                          through the surface evaluators — no dispatch
 //   blueprints.apply       apply a revision (the draft by default) or an
 //                          inline document; confirm-first; stops on the first
 //                          failure; records the applied revision; publishes
@@ -35,7 +37,8 @@ import { defineModule, type KernelModule } from '../module.js';
 import type { MessageKit } from '../messages.js';
 import { applyPlan, stepsFor } from './apply.js';
 import { readCurrent } from './current.js';
-import { blueprintVersion, scopeRef, sectionSchema, type Blueprint } from './document.js';
+import { blueprintVersion, example, scopeRef, sectionSchema, type Blueprint } from './document.js';
+import { runExamples, summarize } from './examples.js';
 import { planBlueprint, type Plan } from './plan.js';
 import { renderBlueprint } from './render.js';
 import type { SpecRevision, SpecStore } from './store.js';
@@ -130,6 +133,23 @@ export const revisionDTO = z.object({
 });
 export type RevisionDTO = z.output<typeof revisionDTO>;
 
+export const exampleResultDTO = z.object({
+  example: z.string(),
+  surface: z.string(),
+  passed: z.boolean(),
+  expected: json,
+  actual: json.optional(),
+  mismatches: z.array(z.string()),
+});
+
+export const testResultDTO = z.object({
+  results: z.array(exampleResultDTO),
+  passed: z.int(),
+  failed: z.int(),
+  /** the plan's blockers — examples run regardless, but apply would refuse */
+  blocked: z.array(z.object({ path: z.string(), reason: z.string() })),
+});
+
 export const applyResultDTO = z.object({
   applied: z.array(z.object({ surface: z.string(), label: z.string(), command: z.string() })),
   failed: z
@@ -171,11 +191,18 @@ export interface BlueprintsModuleOptions {
   /** app data handed to surfaces' feasibility checks (a fact vocabulary) */
   app?: (payload: Record<string, unknown>, scope: ScopeRef) => Promise<unknown> | unknown;
   words?: BlueprintWords;
+  /** resolve a pinned subject's facts for examples — the app's fact seam */
+  resolveFacts?: (
+    payload: Record<string, unknown>,
+    subject: { subject: string; id: string },
+  ) => Promise<Record<string, unknown>>;
   /** extra fields on blueprints.applied (the app's tenancy keys, for live UIs) */
   eventData?: (payload: Record<string, unknown>) => Record<string, unknown>;
   module?: string;
   permissions?: { read?: string; write?: string; apply?: string };
-  names?: Partial<Record<'render' | 'plan' | 'revisions' | 'draft' | 'patch' | 'apply', string>>;
+  names?: Partial<
+    Record<'render' | 'plan' | 'revisions' | 'draft' | 'patch' | 'test' | 'apply', string>
+  >;
 }
 
 export function blueprintsModule(options: BlueprintsModuleOptions) {
@@ -330,6 +357,29 @@ export function blueprintsModule(options: BlueprintsModuleOptions) {
       key: z.string().optional().describe('remove: the item’s key (set: taken from the item)'),
     }),
     output: z.object({ revision: revisionDTO, plan: blueprintPlanDTO }),
+    agent: { expose: true, ruleAction: false },
+  }) {}
+
+  class TestBlueprintQuery extends kit.query({
+    name: names.test ?? 'blueprints.test',
+    module: moduleKey,
+    permission: readPermission,
+    description:
+      'Run a blueprint’s examples — "given these facts, the fees should be X, the gate should hold, this rule ' +
+      'should fire" — through the same evaluators the system uses live, without deploying anything. Tests ' +
+      'the scope’s draft by default, or a revision, or an inline document; extra examples may be given inline. ' +
+      'Each result names the example, the section, and the mismatch.',
+    input: z.object({
+      scope: scopeRef,
+      revisionId: z.string().optional(),
+      document: z.record(z.string(), json).optional(),
+      examples: z
+        .array(example)
+        .max(100)
+        .optional()
+        .describe('Extra examples to run alongside the document’s'),
+    }),
+    output: testResultDTO,
     agent: { expose: true, ruleAction: false },
   }) {}
 
@@ -534,6 +584,56 @@ export function blueprintsModule(options: BlueprintsModuleOptions) {
       },
     }));
 
+    m.query(TestBlueprintQuery, () => ({
+      async handle(msg: InstanceType<typeof TestBlueprintQuery>) {
+        const { scope, revisionId, document, examples } = msg.payload;
+        const scopeName = scopeNameFor(scope);
+        if (!scopeName)
+          return err(new BlueprintScopeUnknown(`no scope for ${JSON.stringify(scope)}`));
+        let doc: Blueprint;
+        if (revisionId) {
+          const revision = await store.byId(revisionId, msg.payload);
+          if (!revision)
+            return err(new BlueprintRevisionNotFound(`revision ${revisionId} not found`));
+          doc = revision.blueprint;
+        } else if (document) {
+          doc = withEnvelope(document);
+        } else {
+          const draft = await store.draft(scopeName, scope, msg.payload);
+          if (!draft)
+            return err(new BlueprintNotApplied('nothing to test: no draft and no document'));
+          doc = draft.blueprint;
+        }
+        // sections the document leaves out are whatever is live — so a
+        // document of examples alone tests the live configuration, and a
+        // partial draft tests live config with its changes on top; examples
+        // then run over the RESOLVED document (refs inlined, copies expanded)
+        const ctx = await options.context(msg.payload);
+        const live = (await readCurrent(registry, queryBus, ctx, scopeName, scope)).document;
+        const merged: Blueprint = {
+          ...live,
+          ...doc,
+          scope,
+          examples: doc.examples,
+          assumptions: doc.assumptions,
+        };
+        const planned = await plan(msg.payload, scopeName, merged);
+        const all = [...doc.examples, ...(examples ?? [])];
+        const results = await runExamples(registry, scopeName, planned.document, all, {
+          resolveFacts: options.resolveFacts
+            ? (subject) => options.resolveFacts!(msg.payload, subject)
+            : undefined,
+        });
+        // evaluator outputs are in-process values (undefined fields, Dates);
+        // the wire is JSON
+        return ok({
+          results: JSON.parse(JSON.stringify(results)) as z.output<typeof exampleResultDTO>[],
+          ...summarize(results),
+          blocked: planned.blocked,
+        });
+      },
+    }));
+
     m.command(ApplyBlueprintCommand, () => ({
       async handle(msg: InstanceType<typeof ApplyBlueprintCommand>) {
         const { scope, revisionId, document, confirm } = msg.payload;
@@ -635,6 +735,7 @@ export function blueprintsModule(options: BlueprintsModuleOptions) {
       RevisionsQuery,
       DraftBlueprintCommand,
       PatchBlueprintCommand,
+      TestBlueprintQuery,
       ApplyBlueprintCommand,
     },
   };

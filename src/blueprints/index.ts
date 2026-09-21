@@ -48,6 +48,14 @@ export { applyPolicy, diffSurface, type Change, type ChangeKind } from './diff.j
 export { planBlueprint, type Blocker, type Plan, type PlanOptions } from './plan.js';
 export { applyPlan, stepsFor, type AppliedStep, type ApplyResult } from './apply.js';
 export {
+  runExamples,
+  structural,
+  subsetOf,
+  summarize,
+  type ExampleResult,
+  type ExampleRunnerDeps,
+} from './examples.js';
+export {
   memorySpecStore,
   type RevisionStatus,
   type SpecRevision,
@@ -56,6 +64,8 @@ export {
 export {
   applyResultDTO,
   BlueprintAppliedEvent,
+  exampleResultDTO,
+  testResultDTO,
   blueprintChangeDTO,
   BlueprintInvalidPatch,
   BlueprintNotApplied,

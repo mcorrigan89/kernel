@@ -196,7 +196,10 @@ function setup(opts: { failSave?: boolean } = {}) {
       dependsOn: ['labels'],
       onRemoved: 'retire',
       hint: 'x',
-      testable: false,
+      evaluator: (doc, facts) =>
+        (doc as { name: string; afterDays: number }[])
+          .filter((r) => r.afterDays <= Number(facts['daysOverdue']))
+          .map((r) => r.name),
       toWrite: savePlan as never,
     });
   });
@@ -391,6 +394,52 @@ describe('blueprintsModule — draft, patch, apply, revisions', () => {
     const after = (await queryBus.send(new M.RevisionsQuery({ scope }), ctx))._unsafeUnwrap()
       .revisions;
     expect(after.map((r) => `${r.revision}:${r.status}`)).toEqual(['1:superseded', '2:applied']);
+  });
+
+  it('test runs the draft’s examples plus inline ones over the resolved document', async () => {
+    const { commandBus, queryBus, ctx, M } = setup();
+    const scope = { plan: 'Pro' };
+    await commandBus.send(new M.DraftBlueprintCommand({ scope }), ctx);
+    const r = (
+      await queryBus.send(
+        new M.TestBlueprintQuery({
+          scope,
+          examples: [
+            {
+              name: 'a week overdue',
+              facts: { daysOverdue: 7 },
+              expect: { reminders: ['gentle'] },
+            },
+            { name: 'two months', facts: { daysOverdue: 61 }, expect: { reminders: ['gentle'] } },
+          ],
+        }),
+        ctx,
+      )
+    )._unsafeUnwrap();
+    expect(r.passed).toBe(1);
+    expect(r.failed).toBe(1);
+    expect(r.results[1]?.mismatches[0]).toBe('expected ["gentle"], got ["gentle","legacy"]');
+    expect(r.blocked).toEqual([]);
+    // a document of examples alone tests LIVE configuration
+    const liveOnly = (
+      await queryBus.send(
+        new M.TestBlueprintQuery({
+          scope,
+          document: {
+            scope,
+            examples: [
+              {
+                name: 'live',
+                facts: { daysOverdue: 61 },
+                expect: { reminders: ['gentle', 'legacy'] },
+              },
+            ],
+          },
+        }),
+        ctx,
+      )
+    )._unsafeUnwrap();
+    expect(liveOnly.passed).toBe(1);
   });
 
   it('render goes through the module with the app’s words; plan of the org scope is refused for an unknown scope', async () => {
