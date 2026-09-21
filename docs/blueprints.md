@@ -1,6 +1,6 @@
 # `@mcorrigan89/kernel/blueprints` — work plan
 
-_Status: steps 1–2 built (0.15.0) — `surface.ts` + the `configSurface` wiring and cross-check; `document.ts` (derived strict schema, `$ref`/`$copy`, version), `current.ts` (live config → document through the bus), `render.ts` (spec markdown with a generic fallback), `prompt.ts`. Steps 3–6 are the plan. The app-side design this serves is GovWell's `blueprints.md`. Nothing here knows what a permit is._
+_Status: steps 1–3 built (0.16.0) — `resolve.ts` (refs/copies against live config, linked and acknowledged), `diff.ts` (per-item and whole-document changes with `onRemoved` policy), `plan.ts` (`planBlueprint`: schema → live read → resolve → diff → dependency order → app `check`s → Plan with blockers and a tally); before that, `surface.ts` + the `configSurface` wiring and cross-check; `document.ts` (derived strict schema, `$ref`/`$copy`, version), `current.ts` (live config → document through the bus), `render.ts` (spec markdown with a generic fallback), `prompt.ts`. Steps 3–6 are the plan. The app-side design this serves is GovWell's `blueprints.md`. Nothing here knows what a permit is._
 
 ## 0. The property being built
 

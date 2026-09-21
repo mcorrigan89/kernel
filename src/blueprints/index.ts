@@ -8,8 +8,9 @@
 //
 //   · surface.ts, document.ts, render.ts, prompt.ts — PURE: zod + the
 //     registry, browser-safe. A draft validates and renders locally.
-//   · current.ts — bus: live config read through each surface's query as
-//     the caller, so a rendered spec sees what the caller may see.
+//   · current.ts, resolve.ts, plan.ts — bus: live config read through each
+//     surface's query as the caller; references resolved the same way; a
+//     plan built from the diff. diff.ts is pure.
 
 export {
   SurfaceRegistry,
@@ -40,5 +41,8 @@ export {
   type Reference,
 } from './document.js';
 export { readCurrent, type CurrentBlueprint } from './current.js';
+export { resolveRefs, type Resolution, type ResolvedRef, type UnresolvedRef } from './resolve.js';
+export { applyPolicy, diffSurface, type Change, type ChangeKind } from './diff.js';
+export { planBlueprint, type Blocker, type Plan, type PlanOptions } from './plan.js';
 export { genericDescribe, renderBlueprint, type RenderOptions } from './render.js';
 export { compilePrompt } from './prompt.js';
