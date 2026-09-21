@@ -2,10 +2,14 @@
 //
 // Tenant configuration as a desired-state DOCUMENT. Domains declare config
 // surfaces beside their commands (m.configSurface); from the registry the
-// kernel derives the blueprint schema, the differ, the planner, the applier,
-// the example runner, the rendered spec and the compile prompt. Step 1 ships
-// the declaration, the registry and the boot cross-check; the rest follows
-// docs/blueprints.md.
+// kernel derives the blueprint schema, the rendered spec, the compile
+// prompt, and (docs/blueprints.md, steps 3–6) the differ, the planner, the
+// applier, the example runner and the packaged module.
+//
+//   · surface.ts, document.ts, render.ts, prompt.ts — PURE: zod + the
+//     registry, browser-safe. A draft validates and renders locally.
+//   · current.ts — bus: live config read through each surface's query as
+//     the caller, so a rendered spec sees what the caller may see.
 
 export {
   SurfaceRegistry,
@@ -17,3 +21,24 @@ export {
   type SurfaceCrossCheck,
   type SurfaceRegistryOptions,
 } from './surface.js';
+export {
+  blueprintSchema,
+  blueprintVersion,
+  copy,
+  example,
+  isCopy,
+  isRef,
+  reference,
+  referencesOf,
+  scopeRef,
+  sectionSchema,
+  sectionsOf,
+  type Blueprint,
+  type BlueprintEnvelope,
+  type Copy,
+  type Example,
+  type Reference,
+} from './document.js';
+export { readCurrent, type CurrentBlueprint } from './current.js';
+export { genericDescribe, renderBlueprint, type RenderOptions } from './render.js';
+export { compilePrompt } from './prompt.js';
