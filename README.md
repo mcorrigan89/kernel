@@ -1095,6 +1095,41 @@ most domains don't need this. Source the aggregates where history IS the
 domain (ledgers, official records); keep the rest state-stored. The choice
 is per-aggregate and invisible above the domain folder.
 
+## Config surfaces: `@mcorrigan89/kernel/blueprints`
+
+Tenant configuration as a desired-state document. A domain declares what
+constitutes _its_ configuration beside its commands:
+
+```ts
+import { SurfaceRegistry } from '@mcorrigan89/kernel/blueprints';
+
+m.configSurface({
+  key: 'reminders',
+  scope: 'plan', // 'org' is the root; scopes are yours
+  read: RemindersQuery, // cataloged
+  write: SaveRemindersCommand, // cataloged
+  alsoWrites: [ActivatePlanCommand], // companions
+  schema: reminders, // the section's document
+  select: (out, scope) => out, // this scope's document from read's output
+  keyOf: (item) => item.name, // per-item diffs and $ref targets
+  dependsOn: ['settings'],
+  hint: 'Reminders sent N days after the due date.',
+  evaluator: (doc, facts) => …, // what examples assert against
+});
+
+// composition root: name what owns config, compose, and the boot checks it
+const surfaces = new SurfaceRegistry({ configNamespaces: ['settings', 'reminders'] });
+composeModules({ commandBus, queryBus, eventBus, catalog, surfaces }, modules);
+```
+
+From the registry the kernel derives the blueprint schema, the differ, the
+planner, the applier, the example runner, the rendered spec and the compile
+prompt (docs/blueprints.md — step 1 ships the declaration and the check).
+The check is the point: a config-owning command that no surface writes, an
+unregistered read/write, a dependency cycle, or a testable surface without
+an evaluator stops the boot with the name — the same "forgot to declare"
+guarantee registration and entitlements already give.
+
 ## Projections: rebuildable read models
 
 `@mcorrigan89/kernel/projections` folds the event log into query-shaped

@@ -360,6 +360,51 @@ export function factsModule(options: FactsModuleOptions) {
       registry.declareModule(moduleKey).declarePermissions(readPermission, writePermission),
     );
 
+    // the vocabulary as a config surface: STORED definitions are the
+    // document (code and config-derived facts are referenced, never owned);
+    // define/retire/restore/remove are its writes. What a blueprint's
+    // `facts` section is (docs/blueprints.md).
+    m.configSurface({
+      key: 'facts',
+      scope: 'org',
+      title: 'Facts',
+      read: ListFactsQuery,
+      write: DefineFactCommand,
+      alsoWrites: [RemoveFactCommand, RetireFactCommand, RestoreFactCommand],
+      schema: z.array(factDefinition),
+      select: (out) =>
+        (out as { facts: (FactDefinition & { source: string })[] }).facts
+          .filter((f) => f.source === 'stored')
+          .map(({ source: _source, ...rest }) => {
+            const { version: _version, ...definition } = rest as FactDefinition & {
+              version?: string;
+            };
+            return definition;
+          }),
+      keyOf: (item) => (item as FactDefinition).key,
+      onRemoved: 'retire',
+      hint:
+        'Stored facts the organization defined: a key, a type, a label, and a recipe — a path over the ' +
+        'subject graph, or a formula over other facts. Code facts and configuration-derived facts ' +
+        '(intake fields, GIS layers) already exist and are referenced by key, never redefined.',
+      describe: (definitions) =>
+        definitions
+          .map(
+            (d) =>
+              `- **${d.label}** (\`${d.key}\`, ${d.type}${d.status === 'retired' ? ', retired' : ''}): ` +
+              (d.recipe.kind === 'formula'
+                ? `formula \`${d.recipe.expression}\``
+                : d.recipe.kind === 'path'
+                  ? `path ${d.recipe.steps.map((s) => s.property).join(' › ')}`
+                  : 'code') +
+              (d.description ? ` — ${d.description}` : ''),
+          )
+          .join('\n'),
+      // a definition "evaluates" by resolving — examples assert through
+      // facts.preview instead, so the example runner skips this surface
+      testable: false,
+    });
+
     m.query(ListFactsQuery, () => ({
       async handle(msg: InstanceType<typeof ListFactsQuery>) {
         const { catalog } = await catalogFor(msg.payload);

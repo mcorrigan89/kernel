@@ -22,6 +22,7 @@ A `Catalog` holds every operation's metadata (name, schemas, permission).
 | `@mcorrigan89/kernel/mcp`            | `mcpTools`, `handleMcpToolCall` — the same inventory, MCP-shaped                                                                                                                |
 | `@mcorrigan89/kernel/rules`          | governed automations: evaluator + typed fact registries (pure, browser-safe), `AutomationEngine`, and the packaged `rulesModule`                                                |
 | `@mcorrigan89/kernel/facts`          | facts as DATA: `factDefinition` + path recipes over a `PropertyCatalog`, `codeFacts`/`factCatalog` (the merged registry), `resolveFacts` → outcomes, the packaged `factsModule` |
+| `@mcorrigan89/kernel/blueprints`     | tenant config as a desired-state document: `SurfaceRegistry` + `m.configSurface(...)` declarations and the boot cross-check (step 1 of docs/blueprints.md)                      |
 | `@mcorrigan89/kernel/audit`          | the packaged audit domain: `auditModule` (list + explain over the event log), readers                                                                                           |
 | `@mcorrigan89/kernel/event-sourcing` | opt-in per-aggregate ES: `EventSourcedEntity`, `applies` fold, repository, snapshots, checkpoints                                                                               |
 | `@mcorrigan89/kernel/projections`    | rebuildable read models: `defineProjection`, `ProjectionRunner`                                                                                                                 |
@@ -79,7 +80,15 @@ m.on(Event, 'subscriber-name', ...); })` value whose wire callback closes
     Denial disclosure ('none' | 'requirement' | 'holders') is a per-caller
     policy on the EntitlementMiddleware; `registry.snapshot()` is exposed
     only behind a permission-gated message, never freely.
-12. **Declare the actor vocabulary via the preset import or the /registry
+12. **A command that writes tenant configuration belongs to a `configSurface`.**
+    When the app composes a `SurfaceRegistry` (`buses.surfaces`), every
+    command in its config modules/namespaces must be some surface's `write`
+    or `alsoWrites`, or be named in `exempt` — the boot refuses otherwise.
+    Declare the surface in the domain's module beside its commands (key,
+    scope, read, write, schema, select, hint; `keyOf` for lists;
+    `dependsOn` for ordering; `evaluator` or `testable: false`). Never
+    apply a blueprint by hand-dispatching its writes.
+13. **Declare the actor vocabulary via the preset import or the /registry
     subpath — never a root augmentation.** Either
     `import '@mcorrigan89/kernel/actors'` once, anywhere in the build graph,
     or `declare module '@mcorrigan89/kernel/registry' { interface
