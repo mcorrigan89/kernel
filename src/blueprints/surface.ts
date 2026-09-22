@@ -80,6 +80,11 @@ export interface ConfigSurface<TDocument = unknown> {
   /** false = examples cannot test this surface (imports, external state);
    *  the cross-check then does not demand an evaluator */
   testable?: boolean | undefined;
+  /** how an example's expectation is compared with the evaluator's output;
+   *  default: canonical-JSON equality. A surface may accept a friendlier
+   *  expectation than its raw output ("total: 57000" for a fee schedule).
+   *  Return one line per mismatch; [] when they agree. */
+  compare?: ((actual: unknown, expected: unknown) => string[]) | undefined;
   /** what a removed item becomes when a spec stops mentioning it:
    *  keep (default — the plan says "left in place"), retire, or delete */
   onRemoved?: 'keep' | 'retire' | 'delete' | undefined;
