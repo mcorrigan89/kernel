@@ -13,6 +13,11 @@
 //                          schema; the draft is re-planned
 //   blueprints.test        run a document's examples (and any given inline)
 //                          through the surface evaluators — no dispatch
+//   blueprints.compile     (when the app supplies a compile seam) prose →
+//                          the scope's draft: the model gets the assembled
+//                          prompt, the live inventory and the previous
+//                          revision; its document is validated, stored as
+//                          the draft with its assumptions, and planned
 //   blueprints.apply       apply a revision (the draft by default) or an
 //                          inline document; confirm-first; stops on the first
 //                          failure; records the applied revision; publishes
@@ -37,9 +42,17 @@ import { defineModule, type KernelModule } from '../module.js';
 import type { MessageKit } from '../messages.js';
 import { applyPlan, stepsFor } from './apply.js';
 import { readCurrent } from './current.js';
-import { blueprintVersion, example, scopeRef, sectionSchema, type Blueprint } from './document.js';
+import {
+  blueprintSchema,
+  blueprintVersion,
+  example,
+  scopeRef,
+  sectionSchema,
+  type Blueprint,
+} from './document.js';
 import { runExamples, summarize } from './examples.js';
 import { planBlueprint, type Plan } from './plan.js';
+import { compilePrompt } from './prompt.js';
 import { renderBlueprint } from './render.js';
 import type { SpecRevision, SpecStore } from './store.js';
 import type { DescribeContext, ScopeRef, SurfaceRegistry } from './surface.js';
@@ -62,6 +75,19 @@ export class BlueprintInvalidPatch extends DomainError {
     return 'The section, key, or document does not match the scope’s surfaces. Call blueprints.plan or render to see the sections and their shapes, then correct the patch.';
   }
 }
+export class BlueprintCompileFailed extends DomainError {
+  readonly code = 'blueprints.compile_failed';
+  readonly kind = 'validation' as const;
+  readonly userMessage: string;
+  constructor(reason: string) {
+    super(reason);
+    this.userMessage = `The spec could not be compiled: ${reason}`;
+  }
+  override get agentGuidance(): string {
+    return 'The compiled document did not fit the scope’s sections. Reword the ambiguous part of the spec, or build the draft with blueprints.patch section by section.';
+  }
+}
+
 export class BlueprintNotApplied extends DomainError {
   readonly code = 'blueprints.not_applied';
   readonly kind = 'conflict' as const;
@@ -196,12 +222,33 @@ export interface BlueprintsModuleOptions {
     payload: Record<string, unknown>,
     subject: { subject: string; id: string },
   ) => Promise<Record<string, unknown>>;
+  /** the model call — prose in, a document (or its JSON text) out. Given,
+   *  blueprints.compile exists; the kernel assembles the prompt from the
+   *  surfaces, appends the inventory and the previous revision, validates
+   *  what comes back, and stores the draft. Absent, there is no compile. */
+  compile?:
+    | ((args: {
+        prompt: string;
+        markdown: string;
+        payload: Record<string, unknown>;
+      }) => Promise<unknown>)
+    | undefined;
+  /** the live inventory the compiler may reference — names of types, facts,
+   *  statuses, layers — as text appended to the prompt */
+  inventory?: (
+    payload: Record<string, unknown>,
+    scopeName: string,
+    scope: ScopeRef,
+  ) => Promise<string> | string;
   /** extra fields on blueprints.applied (the app's tenancy keys, for live UIs) */
   eventData?: (payload: Record<string, unknown>) => Record<string, unknown>;
   module?: string;
   permissions?: { read?: string; write?: string; apply?: string };
   names?: Partial<
-    Record<'render' | 'plan' | 'revisions' | 'draft' | 'patch' | 'test' | 'apply', string>
+    Record<
+      'render' | 'plan' | 'revisions' | 'draft' | 'patch' | 'test' | 'apply' | 'compile',
+      string
+    >
   >;
 }
 
@@ -380,6 +427,22 @@ export function blueprintsModule(options: BlueprintsModuleOptions) {
         .describe('Extra examples to run alongside the document’s'),
     }),
     output: testResultDTO,
+    agent: { expose: true, ruleAction: false },
+  }) {}
+
+  class CompileBlueprintCommand extends kit.command({
+    name: names.compile ?? 'blueprints.compile',
+    module: moduleKey,
+    permission: writePermission,
+    description:
+      'Compile a specification written in plain language into the scope’s DRAFT blueprint. The result is ' +
+      'validated, stored with the assumptions the compiler made, and planned — nothing is applied. Read the ' +
+      'plan and assumptions back to the user; test with blueprints.test; apply only after they agree.',
+    input: z.object({
+      scope: scopeRef,
+      markdown: z.string().min(1).max(200_000).describe('The specification'),
+    }),
+    output: z.object({ revision: revisionDTO, plan: blueprintPlanDTO }),
     agent: { expose: true, ruleAction: false },
   }) {}
 
@@ -634,6 +697,94 @@ export function blueprintsModule(options: BlueprintsModuleOptions) {
       },
     }));
 
+    if (options.compile) {
+      const compileSeam = options.compile;
+      m.command(CompileBlueprintCommand, () => ({
+        async handle(msg: InstanceType<typeof CompileBlueprintCommand>) {
+          const { scope, markdown } = msg.payload;
+          const scopeName = scopeNameFor(scope);
+          if (!scopeName)
+            return err(new BlueprintScopeUnknown(`no scope for ${JSON.stringify(scope)}`));
+          const ctx = await options.context(msg.payload);
+          // the prompt: the surfaces' own words, the inventory, and — for an
+          // incremental compile — what was compiled before, so a one-line
+          // edit changes one section
+          const parts = [compilePrompt(registry, scopeName)];
+          const inventory = await options.inventory?.(msg.payload, scopeName, scope);
+          if (inventory) parts.push('', 'Live configuration you may reference by name:', inventory);
+          const previous =
+            (await store.draft(scopeName, scope, msg.payload)) ??
+            (await store.applied(scopeName, scope, msg.payload));
+          if (previous?.markdown) {
+            parts.push(
+              '',
+              'The previous specification and the document it compiled to follow. Change only what the new',
+              'specification changes; keep everything else identical.',
+              '--- previous specification ---',
+              previous.markdown,
+              '--- previous document ---',
+              JSON.stringify(previous.blueprint),
+            );
+          }
+          parts.push('', `The document’s scope is ${JSON.stringify(scope)}.`);
+          let raw: unknown;
+          try {
+            raw = await compileSeam({ prompt: parts.join('\n'), markdown, payload: msg.payload });
+          } catch (error) {
+            return err(
+              new BlueprintCompileFailed(error instanceof Error ? error.message : String(error)),
+            );
+          }
+          let candidate: unknown = raw;
+          if (typeof raw === 'string') {
+            const text = raw.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '');
+            try {
+              candidate = JSON.parse(text);
+            } catch {
+              return err(new BlueprintCompileFailed('the compiler did not return a JSON document'));
+            }
+          }
+          if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) {
+            return err(new BlueprintCompileFailed('the compiler did not return a document'));
+          }
+          // models straighten typography however they are asked; restore the
+          // spec's exact characters for any string that only differs by it
+          const doc = withEnvelope({
+            ...(restoreVerbatim(candidate, markdown) as Record<string, unknown>),
+            scope,
+          });
+          const parsed = blueprintSchema(registry, scopeName).safeParse(doc);
+          if (!parsed.success) {
+            const issues = parsed.error.issues
+              .slice(0, 5)
+              .map((i) => `${i.path.join('.') || '(document)'}: ${i.message}`)
+              .join('; ');
+            return err(new BlueprintCompileFailed(issues));
+          }
+          const blueprint = parsed.data as Blueprint;
+          const planned = await toPlanDTO(await plan(msg.payload, scopeName, blueprint));
+          const now = new Date();
+          const existing = await store.draft(scopeName, scope, msg.payload);
+          const revision: SpecRevision = {
+            id: existing?.id ?? crypto.randomUUID(),
+            scopeName,
+            scope,
+            revision: existing?.revision ?? (await nextRevision(scopeName, scope, msg.payload)),
+            status: 'draft',
+            markdown,
+            blueprint,
+            version: blueprintVersion(registry, blueprint),
+            plan: planned,
+            createdBy: ctx.actor,
+            createdAt: existing?.createdAt ?? now,
+            updatedAt: now,
+          };
+          await store.save(revision, msg.payload);
+          return ok({ revision: toRevisionDTO(revision), plan: planned });
+        },
+      }));
+    }
+
     m.command(ApplyBlueprintCommand, () => ({
       async handle(msg: InstanceType<typeof ApplyBlueprintCommand>) {
         const { scope, revisionId, document, confirm } = msg.payload;
@@ -737,8 +888,45 @@ export function blueprintsModule(options: BlueprintsModuleOptions) {
       PatchBlueprintCommand,
       TestBlueprintQuery,
       ApplyBlueprintCommand,
+      /** present only when a compile seam was given */
+      CompileBlueprintCommand: options.compile ? CompileBlueprintCommand : undefined,
     },
   };
+}
+
+// ── verbatim restoration ────────────────────────────────────────────────────
+// Char-for-char normalisation (curly quotes → straight), so an index in the
+// normalised text is the same index in the original.
+const TYPOGRAPHY: Record<string, string> = {
+  '\u2018': "'",
+  '\u2019': "'",
+  '\u201A': "'",
+  '\u201B': "'",
+  '\u201C': '"',
+  '\u201D': '"',
+  '\u201E': '"',
+  '\u201F': '"',
+};
+const straighten = (text: string) => text.replace(/[\u2018-\u201F]/g, (c) => TYPOGRAPHY[c] ?? c);
+
+/** Every string in `value` that is not verbatim in `source` but is once
+ *  typography is straightened gets the source's exact characters back. Pure;
+ *  strings with no match are left as the compiler wrote them. */
+export function restoreVerbatim(value: unknown, source: string): unknown {
+  const flat = straighten(source);
+  const walk = (v: unknown): unknown => {
+    if (typeof v === 'string') {
+      if (v.length === 0 || source.includes(v)) return v;
+      const at = flat.indexOf(straighten(v));
+      return at >= 0 ? source.slice(at, at + v.length) : v;
+    }
+    if (Array.isArray(v)) return v.map(walk);
+    if (typeof v === 'object' && v !== null) {
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    }
+    return v;
+  };
+  return walk(value);
 }
 
 /** a wire document is a plain record; give it the envelope defaults */

@@ -64,6 +64,7 @@ export {
 export {
   applyResultDTO,
   BlueprintAppliedEvent,
+  BlueprintCompileFailed,
   exampleResultDTO,
   testResultDTO,
   blueprintChangeDTO,
@@ -73,6 +74,7 @@ export {
   BlueprintRevisionNotFound,
   BlueprintScopeUnknown,
   blueprintsModule,
+  restoreVerbatim,
   revisionDTO,
   type BlueprintPlanDTO,
   type BlueprintsModuleOptions,

@@ -16,7 +16,12 @@ import {
 import { captureEventBus } from '../testing/index.js';
 import type { IEventBus } from '../events/event-bus.js';
 import { applyPlan, stepsFor } from './apply.js';
-import { BlueprintNotApplied, BlueprintInvalidPatch, blueprintsModule } from './module.js';
+import {
+  BlueprintNotApplied,
+  BlueprintInvalidPatch,
+  blueprintsModule,
+  restoreVerbatim,
+} from './module.js';
 import { planBlueprint } from './plan.js';
 import { memorySpecStore } from './store.js';
 import { SurfaceRegistry } from './surface.js';
@@ -74,7 +79,12 @@ class Refused extends DomainError {
   readonly userMessage = 'refused';
 }
 
-function setup(opts: { failSave?: boolean } = {}) {
+function setup(
+  opts: {
+    failSave?: boolean;
+    compile?: (args: { prompt: string; markdown: string }) => Promise<unknown>;
+  } = {},
+) {
   const live = new Map<string, Plan>([
     [
       'Basic',
@@ -228,6 +238,8 @@ function setup(opts: { failSave?: boolean } = {}) {
     scopeNameOf: (scope) => (scope.plan ? 'plan' : undefined),
     words: { title: (_n, scope) => `${scope.plan} plan`, scopeLabel: (s) => `the ${s.plan} plan` },
     eventData: (payload) => ({ orgId: payload.orgId }),
+    compile: opts.compile,
+    inventory: () => 'plans: Basic, Pro',
   });
   composeModules(
     { commandBus, queryBus, eventBus: eventBus as IEventBus, catalog, surfaces: registry },
@@ -440,6 +452,93 @@ describe('blueprintsModule — draft, patch, apply, revisions', () => {
       )
     )._unsafeUnwrap();
     expect(liveOnly.passed).toBe(1);
+  });
+
+  it('compile: the seam gets the assembled prompt (hints, inventory, previous revision); its document becomes the draft', async () => {
+    const prompts: string[] = [];
+    const { commandBus, queryBus, ctx, M } = setup({
+      compile: async ({ prompt, markdown }) => {
+        prompts.push(prompt);
+        return markdown.includes('firm')
+          ? '```json\n{"reminders":[{"name":"gentle","afterDays":5},{"name":"firm","afterDays":14,"channel":"sms"}],"assumptions":["“firm” read as SMS"]}\n```'
+          : { reminders: [{ name: 'gentle', afterDays: 5 }] };
+      },
+    });
+    const scope = { plan: 'Pro' };
+    const first = (
+      await commandBus.send(
+        new M.CompileBlueprintCommand!({
+          scope,
+          markdown: '# Pro\nA gentle reminder after 5 days.',
+        }),
+        ctx,
+      )
+    )._unsafeUnwrap();
+    expect(first.revision).toMatchObject({
+      status: 'draft',
+      revision: 1,
+      markdown: '# Pro\nA gentle reminder after 5 days.',
+    });
+    expect(first.plan.summary).toEqual({ create: 0, update: 0, remove: 1, none: 1 });
+    expect(prompts[0]).toContain('- reminders: x');
+    expect(prompts[0]).toContain('plans: Basic, Pro');
+    expect(prompts[0]).not.toContain('previous specification');
+    // incremental: the second compile sees the first spec and document; fenced JSON is accepted
+    const second = (
+      await commandBus.send(
+        new M.CompileBlueprintCommand!({
+          scope,
+          markdown: '# Pro\nA gentle reminder after 5 days, then a firm one at 14.',
+        }),
+        ctx,
+      )
+    )._unsafeUnwrap();
+    expect(prompts[1]).toContain('--- previous specification ---');
+    expect(second.revision.revision).toBe(1); // the draft was replaced, not a new revision
+    expect(second.plan.summary).toEqual({ create: 1, update: 0, remove: 1, none: 1 });
+    expect(second.revision.blueprint.assumptions).toEqual(['“firm” read as SMS']);
+    const revisions = (await queryBus.send(new M.RevisionsQuery({ scope }), ctx))._unsafeUnwrap()
+      .revisions;
+    expect(revisions).toHaveLength(1);
+  });
+
+  it('compile refuses junk and a document that does not fit the scope, naming why', async () => {
+    let reply: unknown = 'not json at all';
+    const { commandBus, ctx, M } = setup({ compile: async () => reply });
+    const scope = { plan: 'Pro' };
+    const junk = await commandBus.send(
+      new M.CompileBlueprintCommand!({ scope, markdown: 'x' }),
+      ctx,
+    );
+    expect(junk._unsafeUnwrapErr().message).toBe('the compiler did not return a JSON document');
+    reply = { settings: { currency: 'EUR' }, reminders: [{ name: 'x', afterDays: 'soon' }] };
+    const unfit = await commandBus.send(
+      new M.CompileBlueprintCommand!({ scope, markdown: 'x' }),
+      ctx,
+    );
+    expect(unfit._unsafeUnwrapErr().code).toBe('blueprints.compile_failed');
+    expect(unfit._unsafeUnwrapErr().message).toMatch(/reminders/);
+  });
+
+  it('restoreVerbatim gives back the spec’s typography, and leaves unmatched strings alone', () => {
+    const spec = 'Resolved from the city’s layers. Say “hi”. Plain text.';
+    expect(
+      restoreVerbatim(
+        { a: "the city's layers", b: ['Say "hi"'], c: 'Plain text', d: 'not in the spec', n: 3 },
+        spec,
+      ),
+    ).toEqual({
+      a: 'the city’s layers',
+      b: ['Say “hi”'],
+      c: 'Plain text',
+      d: 'not in the spec',
+      n: 3,
+    });
+  });
+
+  it('without a compile seam there is no compile message', () => {
+    const { M } = setup();
+    expect(M.CompileBlueprintCommand).toBeUndefined();
   });
 
   it('render goes through the module with the app’s words; plan of the org scope is refused for an unknown scope', async () => {
