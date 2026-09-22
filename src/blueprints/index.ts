@@ -83,3 +83,4 @@ export {
 } from './module.js';
 export { genericDescribe, renderBlueprint, type RenderOptions } from './render.js';
 export { compilePrompt } from './prompt.js';
+export { surfacePatchTools, type SurfacePatchToolsOptions } from './tools.js';
