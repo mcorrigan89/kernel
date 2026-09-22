@@ -24,6 +24,7 @@ import {
 } from './module.js';
 import { planBlueprint } from './plan.js';
 import { memorySpecStore } from './store.js';
+import { surfacePatchTools } from './tools.js';
 import { SurfaceRegistry } from './surface.js';
 
 // ── a two-surface billing app with WORKING writes: plans are stored in a map
@@ -246,6 +247,7 @@ function setup(
     [billing.module as never, blueprints.module],
   );
   return {
+    catalog,
     registry,
     queryBus,
     commandBus,
@@ -534,6 +536,57 @@ describe('blueprintsModule — draft, patch, apply, revisions', () => {
       d: 'not in the spec',
       n: 3,
     });
+  });
+
+  it('surfacePatchTools: one typed tool per surface over blueprints.patch, as the caller', async () => {
+    const { commandBus, queryBus, ctx, registry, catalog } = setup();
+    const deps = { catalog, commandBus, queryBus };
+    const calls: string[] = [];
+    const tools = surfacePatchTools(
+      registry,
+      deps,
+      ctx,
+      { onToolCall: (n) => calls.push(n) },
+      {
+        scopeHint: { plan: "{ plan: '<plan name>' }" },
+      },
+    );
+    expect(tools.map((t) => t.name)).toEqual(['blueprint_labels', 'blueprint_reminders']);
+    const reminders = tools.find((t) => t.name === 'blueprint_reminders')!;
+    // the section's own shape is in the tool definition
+    expect(JSON.stringify(reminders.inputJsonSchema)).toContain('afterDays');
+    expect(reminders.description).toContain("{ plan: '<plan name>' }");
+    const set = JSON.parse(
+      await reminders.run({
+        scope: { plan: 'Pro' },
+        op: 'set',
+        item: { name: 'firm', afterDays: 14, channel: 'sms' },
+      }),
+    );
+    expect(set.status).toBe('success');
+    expect(set.data.plan.summary).toEqual({ create: 1, update: 0, remove: 0, none: 3 });
+    const bad = JSON.parse(
+      await reminders.run({
+        scope: { plan: 'Pro' },
+        op: 'set',
+        item: { name: 'x', afterDays: 'soon' },
+      }),
+    );
+    expect(bad).toMatchObject({ status: 'error', code: 'blueprints.invalid_patch' });
+    const labels = tools.find((t) => t.name === 'blueprint_labels')!;
+    const replaced = JSON.parse(
+      await labels.run({ scope: { plan: 'Pro' }, document: { display: 'Pro+', color: 'gold' } }),
+    );
+    expect(
+      replaced.data.plan.changes.find((c: { surface: string }) => c.surface === 'labels').kind,
+    ).toBe('update');
+    expect(calls).toEqual(['blueprint_reminders', 'blueprint_reminders', 'blueprint_labels']);
+    // no grant to patch → no tools
+    const reader = {
+      ...ctx,
+      grants: { modules: ctx.grants.modules, permissions: new Set(['blueprints:read']) },
+    };
+    expect(surfacePatchTools(registry, deps, reader)).toEqual([]);
   });
 
   it('without a compile seam there is no compile message', () => {

@@ -1,6 +1,6 @@
 {
   "name": "@mcorrigan89/kernel",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "description": "A CQRS + event kernel: typed messages on a bus, a self-describing catalog, a middleware onion (logging → entitlement → transaction), and an atomic event log with after-commit delivery. Domain-blind by construction.",
   "license": "MIT",
   "repository": {
