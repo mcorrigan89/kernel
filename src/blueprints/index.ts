@@ -15,7 +15,9 @@
 export {
   SurfaceRegistry,
   surfaceProblems,
+  type BlockerFix,
   type CheckContext,
+  type CheckFinding,
   type ConfigSurface,
   type DescribeContext,
   type ScopeRef,
@@ -31,6 +33,7 @@ export {
   example,
   isCopy,
   isRef,
+  question,
   reference,
   referencesOf,
   scopeRef,
@@ -40,8 +43,10 @@ export {
   type BlueprintEnvelope,
   type Copy,
   type Example,
+  type Question,
   type Reference,
 } from './document.js';
+export { describeChanges, type DescribedChange } from './changes.js';
 export { readCurrent, type CurrentBlueprint } from './current.js';
 export { resolveRefs, type Resolution, type ResolvedRef, type UnresolvedRef } from './resolve.js';
 export { applyPolicy, diffSurface, type Change, type ChangeKind } from './diff.js';
@@ -69,6 +74,9 @@ export {
 } from './store.js';
 export {
   applyResultDTO,
+  blockerDTO,
+  blockerFixDTO,
+  describedChangeDTO,
   BlueprintAppliedEvent,
   BlueprintCompileFailed,
   exampleResultDTO,

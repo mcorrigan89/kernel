@@ -473,6 +473,12 @@ describe('blueprintsModule — draft, patch, apply, revisions', () => {
       )
     )._unsafeUnwrap();
     expect(removed.plan.summary).toEqual({ create: 1, update: 0, remove: 1, none: 2 });
+    // the plan says the changes in words: the new reminder and the retired one
+    expect(removed.plan.described.map((d) => [d.kind, d.key])).toEqual([
+      ['create', 'firm'],
+      ['remove', 'legacy'],
+    ]);
+    expect(removed.plan.described[0]!.added.join(' ')).toContain('firm');
 
     // a bad patch is named, not saved
     const bad = await commandBus.send(

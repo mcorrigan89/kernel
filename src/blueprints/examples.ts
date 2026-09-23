@@ -27,6 +27,8 @@ export interface ExampleResult {
   actual?: unknown;
   /** why it failed — one line each; empty when passed */
   mismatches: string[];
+  /** the example was proposed by the compiler, not yet confirmed by a person */
+  suggested?: boolean | undefined;
 }
 
 export interface ExampleRunnerDeps {
@@ -123,7 +125,12 @@ export async function runExamples(
       });
     }
   }
-  return results;
+  // a proposed example's result says so — a failure there may mean the
+  // proposal is wrong, not the configuration
+  const suggested = new Set(examples.filter((e) => e.suggested).map((e) => e.name));
+  return suggested.size === 0
+    ? results
+    : results.map((r) => (suggested.has(r.example) ? { ...r, suggested: true } : r));
 }
 
 async function factsOf(

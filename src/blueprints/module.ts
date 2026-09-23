@@ -46,10 +46,12 @@ import {
   blueprintSchema,
   blueprintVersion,
   example,
+  question,
   scopeRef,
   sectionSchema,
   type Blueprint,
 } from './document.js';
+import { describeChanges } from './changes.js';
 import { runExamples, summarize } from './examples.js';
 import { planBlueprint, type Plan } from './plan.js';
 import { compilePrompt } from './prompt.js';
@@ -126,14 +128,48 @@ export const blueprintChangeDTO = z.object({
   linked: z.boolean().optional(),
 });
 
+export const blockerFixDTO = z.object({
+  label: z.string(),
+  patch: z.object({
+    section: z.string(),
+    op: z.enum(['replace', 'set', 'remove']),
+    document: json.optional(),
+    key: z.string().optional(),
+  }),
+});
+
+export const blockerDTO = z.object({
+  path: z.string(),
+  reason: z.string(),
+  fixes: z
+    .array(blockerFixDTO)
+    .optional()
+    .describe('Edits that would resolve it — blueprints.patch inputs'),
+});
+
+export const describedChangeDTO = z.object({
+  surface: z.string(),
+  title: z.string(),
+  key: z.string().optional(),
+  kind: z.enum(['create', 'update', 'remove', 'none']),
+  removed: z.array(z.string()),
+  added: z.array(z.string()),
+});
+
 export const blueprintPlanDTO = z.object({
   scopeName: z.string(),
   scope: scopeRef,
   changes: z.array(blueprintChangeDTO).describe('Ordered by surface dependencies'),
-  blocked: z.array(z.object({ path: z.string(), reason: z.string() })),
+  /** the changes in the surfaces' own words — lines removed and added */
+  described: z.array(describedChangeDTO).default([]),
+  blocked: z.array(blockerDTO),
   linked: z.array(z.object({ path: z.string(), ref: json, document: json })),
   copied: z.array(z.object({ surface: z.string(), from: scopeRef })),
   assumptions: z.array(z.string()),
+  questions: z
+    .array(question)
+    .default([])
+    .describe('Guesses put to the spec’s author, with choices'),
   document: z.record(z.string(), json).describe('The resolved document — what apply writes'),
   version: z.string(),
   summary: z.object({ create: z.int(), update: z.int(), remove: z.int(), none: z.int() }),
@@ -161,6 +197,8 @@ export type RevisionDTO = z.output<typeof revisionDTO>;
 
 export const exampleResultDTO = z.object({
   example: z.string(),
+  /** the compiler proposed this example; a person has not confirmed it */
+  suggested: z.boolean().optional(),
   surface: z.string(),
   passed: z.boolean(),
   expected: json,
@@ -268,10 +306,12 @@ export function blueprintsModule(options: BlueprintsModuleOptions) {
       scopeName: plan.scopeName,
       scope: plan.scope,
       changes: plan.changes as BlueprintPlanDTO['changes'],
-      blocked: plan.blocked,
+      described: plan.described ?? [],
+      blocked: plan.blocked as BlueprintPlanDTO['blocked'],
       linked: plan.linked as BlueprintPlanDTO['linked'],
       copied: plan.copied,
       assumptions: plan.assumptions,
+      questions: plan.questions,
       document: plan.document as BlueprintPlanDTO['document'],
       version: plan.version,
       summary: plan.summary,
@@ -306,7 +346,11 @@ export function blueprintsModule(options: BlueprintsModuleOptions) {
   ): Promise<Plan> {
     const ctx = await options.context(payload);
     const app = options.app ? await options.app(payload, doc.scope) : undefined;
-    return planBlueprint(registry, queryBus, ctx, scopeName, doc, { app });
+    const planned = await planBlueprint(registry, queryBus, ctx, scopeName, doc, { app });
+    // the changes in the app's words, for a person reviewing an edit
+    const label = (await options.words?.label?.(payload)) ?? ((_s: string, key: string) => key);
+    planned.described = describeChanges(registry, planned.changes, { scope: planned.scope, label });
+    return planned;
   }
 
   async function nextRevision(
