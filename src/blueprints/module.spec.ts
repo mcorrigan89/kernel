@@ -83,7 +83,11 @@ class Refused extends DomainError {
 function setup(
   opts: {
     failSave?: boolean;
-    compile?: (args: { prompt: string; markdown: string }) => Promise<unknown>;
+    compile?: (args: {
+      prompt: string;
+      markdown: string;
+      repair?: { reply: string; error: string } | undefined;
+    }) => Promise<unknown>;
   } = {},
 ) {
   const live = new Map<string, Plan>([
@@ -646,7 +650,7 @@ describe('blueprintsModule — draft, patch, apply, revisions', () => {
       new M.CompileBlueprintCommand!({ scope, markdown: 'x' }),
       ctx,
     );
-    expect(junk._unsafeUnwrapErr().message).toBe('the compiler did not return a JSON document');
+    expect(junk._unsafeUnwrapErr().message).toBe('the reply was not a JSON document');
     reply = { settings: { currency: 'EUR' }, reminders: [{ name: 'x', afterDays: 'soon' }] };
     const unfit = await commandBus.send(
       new M.CompileBlueprintCommand!({ scope, markdown: 'x' }),
@@ -654,6 +658,46 @@ describe('blueprintsModule — draft, patch, apply, revisions', () => {
     );
     expect(unfit._unsafeUnwrapErr().code).toBe('blueprints.compile_failed');
     expect(unfit._unsafeUnwrapErr().message).toMatch(/reminders/);
+  });
+
+  it('compile repairs a reply once: the seam sees its reply and what was wrong, then the fixed one is kept', async () => {
+    const calls: { repair: { reply: string; error: string } | undefined }[] = [];
+    const { commandBus, ctx, M } = setup({
+      compile: async ({ repair }) => {
+        calls.push({ repair });
+        // first a misspelled envelope key (the strict schema refuses it), then the fix
+        return repair
+          ? { reminders: [{ name: 'gentle', afterDays: 5 }] }
+          : { reminders: [{ name: 'gentle', afterDays: 5 }], specVersal: 1 };
+      },
+    });
+    const compiled = await commandBus.send(
+      new M.CompileBlueprintCommand!({
+        scope: { plan: 'Pro' },
+        markdown: '# Pro\nA gentle reminder after 5 days.',
+      }),
+      ctx,
+    );
+    expect(compiled.isOk()).toBe(true);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.repair).toBeUndefined();
+    expect(calls[1]!.repair!.reply).toContain('specVersal');
+    expect(calls[1]!.repair!.error).toMatch(/specVersal/);
+
+    // a second bad reply is the end of it: the error names what was wrong
+    let n = 0;
+    const stubborn = setup({
+      compile: async () => {
+        n += 1;
+        return { reminders: [{ name: 'gentle', afterDays: 'soon' }] };
+      },
+    });
+    const failed = await stubborn.commandBus.send(
+      new stubborn.M.CompileBlueprintCommand!({ scope: { plan: 'Pro' }, markdown: 'x' }),
+      stubborn.ctx,
+    );
+    expect(n).toBe(2);
+    expect(failed._unsafeUnwrapErr().message).toMatch(/reminders/);
   });
 
   it('restoreVerbatim gives back the spec’s typography, and leaves unmatched strings alone', () => {
