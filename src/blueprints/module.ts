@@ -269,6 +269,12 @@ export interface BlueprintsModuleOptions {
         prompt: string;
         markdown: string;
         payload: Record<string, unknown>;
+        /** set on the one retry after a reply that wasn't a valid document:
+         *  the reply and what was wrong with it — show the model both (its
+         *  reply as the assistant turn, the error as the next user turn) and
+         *  ask for the corrected document. A seam that ignores it simply
+         *  compiles afresh. */
+        repair?: { reply: string; error: string } | undefined;
       }) => Promise<unknown>)
     | undefined;
   /** the live inventory the compiler may reference — names of types, facts,
@@ -771,41 +777,62 @@ export function blueprintsModule(options: BlueprintsModuleOptions) {
             );
           }
           parts.push('', `The document’s scope is ${JSON.stringify(scope)}.`);
-          let raw: unknown;
-          try {
-            raw = await compileSeam({ prompt: parts.join('\n'), markdown, payload: msg.payload });
-          } catch (error) {
-            return err(
-              new BlueprintCompileFailed(error instanceof Error ? error.message : String(error)),
-            );
-          }
-          let candidate: unknown = raw;
-          if (typeof raw === 'string') {
-            const text = raw.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '');
-            try {
-              candidate = JSON.parse(text);
-            } catch {
-              return err(new BlueprintCompileFailed('the compiler did not return a JSON document'));
+          // a reply is read as JSON, given back the spec's exact typography,
+          // and validated strictly against the scope's schema; the reason it
+          // fails is kept for the one repair attempt
+          const read = (raw: unknown): { blueprint: Blueprint } | { error: string } => {
+            let candidate: unknown = raw;
+            if (typeof raw === 'string') {
+              const text = raw.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '');
+              try {
+                candidate = JSON.parse(text);
+              } catch {
+                return { error: 'the reply was not a JSON document' };
+              }
             }
+            if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) {
+              return { error: 'the reply was not a document (a JSON object)' };
+            }
+            // models straighten typography however they are asked; restore
+            // the spec's exact characters for any string that only differs by it
+            const doc = withEnvelope({
+              ...(restoreVerbatim(candidate, markdown) as Record<string, unknown>),
+              scope,
+            });
+            const parsed = blueprintSchema(registry, scopeName).safeParse(doc);
+            if (!parsed.success) {
+              return {
+                error: parsed.error.issues
+                  .slice(0, 5)
+                  .map((i) => `${i.path.join('.') || '(document)'}: ${i.message}`)
+                  .join('; '),
+              };
+            }
+            return { blueprint: parsed.data as Blueprint };
+          };
+          // one model call; if its reply isn't a valid document, one more
+          // with the reply and the reason (a misspelled key, a stray field)
+          const prompt = parts.join('\n');
+          let outcome: { blueprint: Blueprint } | { error: string } = { error: '' };
+          let repair: { reply: string; error: string } | undefined;
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            let raw: unknown;
+            try {
+              raw = await compileSeam({ prompt, markdown, payload: msg.payload, repair });
+            } catch (error) {
+              return err(
+                new BlueprintCompileFailed(error instanceof Error ? error.message : String(error)),
+              );
+            }
+            outcome = read(raw);
+            if ('blueprint' in outcome) break;
+            repair = {
+              reply: typeof raw === 'string' ? raw : JSON.stringify(raw),
+              error: outcome.error,
+            };
           }
-          if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) {
-            return err(new BlueprintCompileFailed('the compiler did not return a document'));
-          }
-          // models straighten typography however they are asked; restore the
-          // spec's exact characters for any string that only differs by it
-          const doc = withEnvelope({
-            ...(restoreVerbatim(candidate, markdown) as Record<string, unknown>),
-            scope,
-          });
-          const parsed = blueprintSchema(registry, scopeName).safeParse(doc);
-          if (!parsed.success) {
-            const issues = parsed.error.issues
-              .slice(0, 5)
-              .map((i) => `${i.path.join('.') || '(document)'}: ${i.message}`)
-              .join('; ');
-            return err(new BlueprintCompileFailed(issues));
-          }
-          const blueprint = parsed.data as Blueprint;
+          if ('error' in outcome) return err(new BlueprintCompileFailed(outcome.error));
+          const blueprint = outcome.blueprint;
           const planned = await toPlanDTO(await plan(msg.payload, scopeName, blueprint));
           const now = new Date();
           const existing = await store.draft(scopeName, scope, msg.payload);
