@@ -315,6 +315,134 @@ describe('apply — a plan as dispatches', () => {
   });
 });
 
+describe('apply — section by section, with ids from earlier sections', () => {
+  it('a later section sees the id an earlier one created, and a section an earlier save satisfied is skipped', async () => {
+    // a plan store (id by name) and a notes store keyed by plan ID — notes
+    // cannot be written until the plan exists
+    const plans = new Map<string, { id: string; name: string; display: string }>();
+    const notes = new Map<string, string>();
+    class PlansQ extends kit.query({
+      name: 'x.plans',
+      module: 'x',
+      description: 'x',
+      input: z.object({}),
+      output: z.unknown(),
+    }) {}
+    class SavePlanC extends kit.command({
+      name: 'x.save_plan',
+      module: 'x',
+      description: 'x',
+      input: z.object({ name: z.string(), display: z.string() }),
+      output: z.unknown(),
+    }) {}
+    class SaveNoteC extends kit.command({
+      name: 'x.save_note',
+      module: 'x',
+      description: 'x',
+      input: z.object({ planId: z.uuid(), text: z.string() }),
+      output: z.unknown(),
+    }) {}
+    const catalog = new Catalog();
+    const commandBus = new CommandBus(catalog);
+    const queryBus = new QueryBus(catalog);
+    const dispatched: string[] = [];
+    queryBus.register(PlansQ, () => ({
+      handle: async () => ok([...plans.values()].map((p) => ({ ...p, note: notes.get(p.id) }))),
+    }));
+    commandBus.register(SavePlanC, () => ({
+      handle: async (c: SavePlanC) => {
+        dispatched.push(`save_plan ${c.payload.name}`);
+        const id = plans.get(c.payload.name)?.id ?? crypto.randomUUID();
+        plans.set(c.payload.name, { id, name: c.payload.name, display: c.payload.display });
+        return ok({ id });
+      },
+    }));
+    commandBus.register(SaveNoteC, () => ({
+      handle: async (c: SaveNoteC) => {
+        dispatched.push(`save_note ${c.payload.planId.slice(0, 4)}`);
+        notes.set(c.payload.planId, c.payload.text);
+        return ok({});
+      },
+    }));
+    type Row = { id: string; name: string; display: string; note?: string };
+    const find = (raw: unknown, scope: Record<string, string>) =>
+      (raw as Row[] | undefined)?.find((p) => p.name === scope.plan);
+    const registry = new SurfaceRegistry()
+      .declare({
+        key: 'plan',
+        scope: 'plan',
+        read: PlansQ,
+        write: SavePlanC,
+        schema: z.object({ display: z.string() }),
+        select: (out, scope) => {
+          const p = find(out, scope);
+          return p ? { display: p.display } : undefined;
+        },
+        hint: 'x',
+        testable: false,
+        toWrite: ({ scope, desired }) => [
+          {
+            command: SavePlanC,
+            input: { name: scope.plan!, ...(desired as { display: string }) },
+            label: `save plan ${scope.plan}`,
+          },
+        ],
+      })
+      .declare({
+        key: 'note',
+        scope: 'plan',
+        read: PlansQ,
+        write: SaveNoteC,
+        schema: z.string(),
+        select: (out, scope) => find(out, scope)?.note,
+        dependsOn: ['plan'],
+        hint: 'x',
+        testable: false,
+        // needs the plan's id: a placeholder when it does not exist yet
+        toWrite: ({ scope, desired, raw }) => [
+          {
+            command: SaveNoteC,
+            input: { planId: find(raw, scope)?.id ?? '(pending)', text: desired as string },
+            label: 'save note',
+          },
+        ],
+      });
+    const ctx: CallerContext = {
+      requestId: 'r',
+      transport: 'test',
+      actor: { type: 'user', userId: 'u1' },
+      grants: { modules: new Set(['x']), permissions: new Set() },
+      identity: { orgId: '00000000-0000-4000-8000-000000000001' },
+      hop: 0,
+    };
+    const doc = {
+      scope: { plan: 'Enterprise' },
+      plan: { display: 'Enterprise' },
+      note: 'priority support',
+      examples: [],
+      assumptions: [],
+    };
+    const plan = await planBlueprint(registry, queryBus, ctx, 'plan', doc);
+    // the preview can only show the placeholder…
+    expect(
+      stepsFor(registry, plan).steps.map((s) => (s.input as { planId?: string }).planId ?? s.label),
+    ).toEqual(['save plan Enterprise', '(pending)']);
+    // …without re-reads the placeholder is dispatched and refused by the note's schema
+    const blind = await applyPlan(registry, commandBus, ctx, plan);
+    expect(blind.failed?.label).toBe('save note');
+    plans.clear();
+    dispatched.length = 0;
+    // …with them, the note is written against the id the plan save created
+    const result = await applyPlan(registry, commandBus, ctx, plan, { queryBus });
+    expect(result.failed).toBeUndefined();
+    expect(result.applied.map((a) => a.label)).toEqual(['save plan Enterprise', 'save note']);
+    expect(notes.get(plans.get('Enterprise')!.id)).toBe('priority support');
+    // and a second apply of the same document dispatches nothing
+    const again = await planBlueprint(registry, queryBus, ctx, 'plan', doc);
+    expect((await applyPlan(registry, commandBus, ctx, again, { queryBus })).applied).toEqual([]);
+  });
+});
+
 describe('blueprintsModule — draft, patch, apply, revisions', () => {
   it('draft from live → patch one section → apply with confirm → revision applied, event published', async () => {
     const { commandBus, queryBus, ctx, M, store, live, eventBus } = setup();

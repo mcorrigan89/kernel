@@ -46,7 +46,13 @@ export { readCurrent, type CurrentBlueprint } from './current.js';
 export { resolveRefs, type Resolution, type ResolvedRef, type UnresolvedRef } from './resolve.js';
 export { applyPolicy, diffSurface, type Change, type ChangeKind } from './diff.js';
 export { planBlueprint, type Blocker, type Plan, type PlanOptions } from './plan.js';
-export { applyPlan, stepsFor, type AppliedStep, type ApplyResult } from './apply.js';
+export {
+  applyPlan,
+  stepsFor,
+  type AppliedStep,
+  type ApplyOptions,
+  type ApplyResult,
+} from './apply.js';
 export {
   runExamples,
   structural,

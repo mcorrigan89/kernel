@@ -823,7 +823,7 @@ export function blueprintsModule(options: BlueprintsModuleOptions) {
           );
         }
         const ctx = await options.context(msg.payload);
-        const result = await applyPlan(registry, commandBus, ctx, planned);
+        const result = await applyPlan(registry, commandBus, ctx, planned, { queryBus });
         if (result.refused) return err(new BlueprintNotApplied(result.refused));
 
         const now = new Date();
