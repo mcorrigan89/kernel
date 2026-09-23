@@ -1,9 +1,11 @@
 // ═══ The blueprint document — derived from the surfaces ═════════════════════
 //
 // A blueprint is one JSON document per scope: a section per config surface
-// of that scope, each validated by the surface's own schema, plus two
+// of that scope, each validated by the surface's own schema, plus three
 // generic sections — examples (what the configuration should do, as
-// assertions) and assumptions (what the author of the document guessed).
+// assertions), assumptions (what the author of the document guessed) and
+// questions (guesses that change behaviour, put to the person who wrote the
+// spec — each with choices, so answering is a click).
 //
 // A section entry is either the DOCUMENT the blueprint owns, or a REFERENCE
 // to something live it merely uses:
@@ -49,8 +51,27 @@ export const example = z.object({
   subject: z.object({ subject: z.string(), id: z.string() }).optional(),
   /** per-surface expectation, compared by the surface (structural by default) */
   expect: z.record(z.string(), z.json()),
+  /** proposed by the compiler — a case the spec implies but doesn't state
+   *  (a threshold, zero, the largest case) — for a person to confirm or
+   *  correct; confirming one drops the flag */
+  suggested: z.boolean().optional(),
 });
 export type Example = z.output<typeof example>;
+
+export const question = z.object({
+  question: z
+    .string()
+    .min(1)
+    .max(300)
+    .describe('One question, in the words of the spec — no field keys'),
+  choices: z
+    .array(z.string().min(1).max(200))
+    .min(2)
+    .max(5)
+    .describe('The plausible answers, each a sentence that could be added to the spec as is'),
+  about: z.string().optional().describe('The section it is about (a surface key)'),
+});
+export type Question = z.output<typeof question>;
 
 export const isRef = (v: unknown): v is Reference =>
   typeof v === 'object' && v !== null && '$ref' in v && typeof (v as Reference).$ref === 'string';
@@ -73,6 +94,7 @@ export interface BlueprintEnvelope {
   specVersion?: number | undefined;
   examples: Example[];
   assumptions: string[];
+  questions?: Question[] | undefined;
 }
 
 /** the derived blueprint schema for one scope name ('org', 'recordType'…) */
@@ -93,6 +115,11 @@ export function blueprintSchema(registry: SurfaceRegistry, scopeName: string) {
       .max(50)
       .default([])
       .describe('What the author guessed where the source was ambiguous — one sentence each'),
+    questions: z
+      .array(question)
+      .max(10)
+      .default([])
+      .describe('Guesses that change behaviour, as questions with choices for the spec’s author'),
   });
 }
 
@@ -116,7 +143,8 @@ export function blueprintVersion(registry: SurfaceRegistry, doc: Blueprint): str
 export function referencesOf(doc: Blueprint): { path: string; ref: Reference | Copy }[] {
   const out: { path: string; ref: Reference | Copy }[] = [];
   for (const [key, section] of Object.entries(doc)) {
-    if (key === 'scope' || key === 'examples' || key === 'assumptions') continue;
+    if (key === 'scope' || key === 'examples' || key === 'assumptions' || key === 'questions')
+      continue;
     if (isCopy(section) || isRef(section)) out.push({ path: key, ref: section });
     else if (Array.isArray(section)) {
       section.forEach((item, i) => {

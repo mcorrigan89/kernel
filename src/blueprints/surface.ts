@@ -90,8 +90,10 @@ export interface ConfigSurface<TDocument = unknown> {
   onRemoved?: 'keep' | 'retire' | 'delete' | undefined;
   /** app feasibility: reasons this document cannot be applied ("condition
    *  names fact X, which the org does not have"). Called with the resolved
-   *  document; return [] when fine. */
-  check?: ((document: TDocument, context: CheckContext) => string[]) | undefined;
+   *  document; return [] when fine. A reason is a sentence, or a finding
+   *  with FIXES — edits that would resolve it, offered to the person as
+   *  buttons ("add the question", "remove the condition"). */
+  check?: ((document: TDocument, context: CheckContext) => (string | CheckFinding)[]) | undefined;
   /** how a desired section becomes dispatches: the write steps — each a
    *  cataloged command and its input — that make live config equal the
    *  document. Several surfaces may produce the SAME step (a type's
@@ -125,6 +127,25 @@ export interface WriteContext<TDocument = unknown> {
   currentSections: Record<string, unknown>;
   /** this surface's changes, as the plan computed them */
   changes: import('./diff.js').Change[];
+}
+
+/** One way to resolve a blocker: a label for the button and the edit it
+ *  makes — a `blueprints.patch` input, so pressing it is validated and
+ *  re-planned like any other edit. */
+export interface BlockerFix {
+  label: string;
+  patch: {
+    section: string;
+    op: 'replace' | 'set' | 'remove';
+    document?: unknown;
+    key?: string | undefined;
+  };
+}
+
+/** what a check may return instead of a bare sentence */
+export interface CheckFinding {
+  message: string;
+  fixes?: BlockerFix[] | undefined;
 }
 
 export interface DescribeContext {

@@ -102,7 +102,13 @@ export async function resolveRefs(
     readSection(registry, queryBus, ctx, key, scope, cache);
 
   for (const [key, section] of Object.entries(doc)) {
-    if (key === 'scope' || key === 'examples' || key === 'assumptions' || key === 'specVersion')
+    if (
+      key === 'scope' ||
+      key === 'examples' ||
+      key === 'assumptions' ||
+      key === 'questions' ||
+      key === 'specVersion'
+    )
       continue;
     const surface = registry.get(key);
     if (!surface) continue; // the schema already refused unknown sections; belt to that suspender

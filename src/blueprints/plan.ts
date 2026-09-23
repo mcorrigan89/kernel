@@ -17,12 +17,16 @@ import { readCurrent } from './current.js';
 import { blueprintSchema, blueprintVersion, type Blueprint } from './document.js';
 import { diffSurface, type Change } from './diff.js';
 import { resolveRefs, type Resolution } from './resolve.js';
-import type { ScopeRef, SurfaceRegistry } from './surface.js';
+import type { BlockerFix, ScopeRef, SurfaceRegistry } from './surface.js';
+import type { Question } from './document.js';
+import type { DescribedChange } from './changes.js';
 
 export interface Blocker {
   /** where in the document (a section, an item path) or which surface */
   path: string;
   reason: string;
+  /** edits that would resolve it, when the surface's check offers them */
+  fixes?: BlockerFix[] | undefined;
 }
 
 export interface Plan {
@@ -35,6 +39,11 @@ export interface Plan {
   linked: Resolution['linked'];
   copied: Resolution['copied'];
   assumptions: string[];
+  /** guesses put to the spec's author, with choices */
+  questions: Question[];
+  /** the changes in the surfaces' own words — filled in by whoever holds
+   *  the app's labels (the module does; planBlueprint alone does not) */
+  described?: DescribedChange[] | undefined;
   /** the RESOLVED document — what apply writes */
   document: Blueprint;
   /** the live document the plan was computed against, and its raw reads */
@@ -107,13 +116,21 @@ export async function planBlueprint(
     const wanted = resolution.document[surface.key];
     if (wanted === undefined || !surface.check) continue;
     try {
-      for (const reason of surface.check(wanted, {
+      for (const finding of surface.check(wanted, {
         scope: doc.scope,
         sections,
         app: options.app,
         raws: current.raw,
       })) {
-        blocked.push({ path: surface.key, reason });
+        blocked.push(
+          typeof finding === 'string'
+            ? { path: surface.key, reason: finding }
+            : {
+                path: surface.key,
+                reason: finding.message,
+                ...(finding.fixes?.length ? { fixes: finding.fixes } : {}),
+              },
+        );
       }
     } catch (error) {
       blocked.push({
@@ -133,6 +150,7 @@ export async function planBlueprint(
     linked: resolution.linked,
     copied: resolution.copied,
     assumptions: doc.assumptions,
+    questions: doc.questions ?? [],
     document: resolution.document,
     current: current.document,
     raw: current.raw,
@@ -156,6 +174,7 @@ function empty(
     linked: [],
     copied: [],
     assumptions: [],
+    questions: [],
     document: doc,
     current: doc,
     raw: {},
